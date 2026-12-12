@@ -1,0 +1,72 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: agentos
+          POSTGRES_PASSWORD: agentos
+          POSTGRES_DB: agentos_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U agentos" --health-interval 5s
+          --health-timeout 3s --health-retries 20
+    env:
+      AGENTOS_DATABASE_URL: postgresql+psycopg://agentos:agentos@localhost:5432/agentos_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check . && uv run ruff format --check .
+      - name: Type check
+        run: uv run mypy
+      - name: Migrations apply, roll back and match the models
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+          uv run alembic downgrade base
+      - name: Tests on SQLite
+        run: uv run pytest -q
+      - name: Tests on PostgreSQL
+        env:
+          AGENTOS_TEST_DATABASE_URL: postgresql+psycopg://agentos:agentos@localhost:5432/agentos_test
+        run: uv run pytest -q
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose file
+        run: docker compose -f deploy/compose/docker-compose.yml config -q
+      - name: Build image
+        run: docker build -t agentos:ci .
+      - name: Scan image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: agentos:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Bring the stack up and run the demo
+        run: |
+          docker compose -f deploy/compose/docker-compose.yml up -d --build --wait \
+            postgres migrate gateway control-plane tool-documents tool-email
+          pip install uv && uv sync --frozen
+          uv run python scripts/demo_phase0.py
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f deploy/compose/docker-compose.yml logs

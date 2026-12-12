@@ -1,0 +1,67 @@
+[project]
+name = "agentos-workspace"
+version = "0.0.1"
+description = "AgentOS: a self-hosted, governed runtime for enterprise AI agents (workspace root)"
+requires-python = ">=3.12"
+readme = "README.md"
+license = "Apache-2.0"
+dependencies = [
+    "agentos-core",
+    "agentos-gateway",
+    "agentos-control-plane",
+    "agentos-sdk",
+    "agentos-tools",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "uvicorn>=0.32",
+    "pyyaml>=6.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+agentos-core = { workspace = true }
+agentos-gateway = { workspace = true }
+agentos-control-plane = { workspace = true }
+agentos-sdk = { workspace = true }
+agentos-tools = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "e2e: end-to-end tests that start real HTTP servers on localhost",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["packages/*/src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = ["S101", "S105", "S106", "RUF012"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "B"]
+"scripts/**" = ["S"]
+"migrations/**" = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+ignore_missing_imports = true
+files = ["packages/agentos-core/src", "packages/agentos-gateway/src", "packages/agentos-control-plane/src", "packages/agentos-sdk/src", "packages/agentos-tools/src"]
+mypy_path = ["packages/agentos-core/src", "packages/agentos-gateway/src", "packages/agentos-control-plane/src", "packages/agentos-sdk/src", "packages/agentos-tools/src"]
+explicit_package_bases = true

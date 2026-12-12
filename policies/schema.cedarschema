@@ -1,0 +1,31 @@
+// AgentOS Cedar schema (Phase 0).
+// Validated against every policy file at gateway start-up and in CI.
+namespace AgentOS {
+  type RequestContext = {
+    project: String,          // project code the run is scoped to, from the run token
+    on_behalf_of: String,     // the human the agent acts for, from the run token
+    run_id: String,
+    target_project?: String,   // derived from a tool's `project` argument
+    recipient_domain?: String, // derived by the gateway from tool arguments (email tools)
+    amount_usd?: Long,         // derived by the gateway from tool arguments (commitment tools)
+  };
+
+  entity Agent = {
+    slug: String,
+    status: String,            // active | suspended | retired
+    version: Long,
+    allowed_tools: Set<String>,
+    allowed_projects: Set<String>,
+  };
+
+  entity Tool = {
+    name: String,              // "<server>/<tool>"
+    server: String,
+    risk: String,              // read | write | external
+  };
+
+  // Seeing a tool in tools/list. Denied tools are hidden from the model entirely.
+  action list_tool appliesTo { principal: Agent, resource: Tool, context: RequestContext };
+  // Executing a tool via tools/call.
+  action invoke_tool appliesTo { principal: Agent, resource: Tool, context: RequestContext };
+}

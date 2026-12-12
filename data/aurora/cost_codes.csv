@@ -1,0 +1,11 @@
+project,cost_code,description,budget_cad
+AURORA,1000,Engineering - process,1850000
+AURORA,1100,Engineering - mechanical,1240000
+AURORA,1200,Engineering - electrical & instrumentation,980000
+AURORA,2000,Major equipment - compression,6400000
+AURORA,2100,Major equipment - separation & treating,3150000
+AURORA,3000,Bulk materials - piping & valves,2700000
+AURORA,4000,Construction - civil & foundations,2250000
+AURORA,4100,Construction - mechanical installation,3900000
+AURORA,4200,Construction - electrical installation,1600000
+AURORA,9000,Contingency,1500000

@@ -1,0 +1,31 @@
+# Instructions for coding agents working on AgentOS
+
+Read `README.md`, `docs/architecture.md` and the ADR for the area you touch before
+changing code. These rules are not optional.
+
+## Non-negotiables
+- The gateway is the only path from an agent to a tool (ADR 0001). Never add a code path
+  that calls a tool server without a policy decision and an audit row.
+- Deny by default. New MCP methods, tools or argument attributes are refused until a
+  policy and a test cover them.
+- Never put secrets, raw tool arguments or results into logs, span attributes or audit
+  rows. Hash them (`agentos_core.audit.sha256_json`).
+- `audit_event` is append-only. Never write UPDATE or DELETE against it.
+- Every Cedar policy has a unique `@id`. Policy changes ship with tests in
+  `tests/test_policy.py`.
+- Data is synthetic. Never add real company, customer or employee data.
+
+## Conventions
+- Python 3.12+, typed (`mypy --strict` passes), Ruff for lint and format, line length 100.
+- Packages live in `packages/*/src/<name>`; shared code goes in `agentos-core`.
+- Database changes: edit `models.py`, then `uv run alembic revision --autogenerate`, then
+  review the migration by hand. Migrations must downgrade cleanly.
+- Tests: unit tests next to the area (`tests/test_<area>.py`); anything crossing HTTP
+  boundaries goes in `tests/test_e2e.py`.
+
+## Before you say you are done
+```bash
+make check            # ruff, mypy, pytest
+```
+Report the result honestly, including failures. Update the relevant ADR if a decision
+changed, and `docs/threat-model.md` if a control changed.
