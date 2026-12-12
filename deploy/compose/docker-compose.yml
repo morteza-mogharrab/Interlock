@@ -1,4 +1,4 @@
-# Interlock stack (Phase 1). From the repository root:  make up
+# Interlock stack (Phase 2). From the repository root:  make up
 # (builds the image once via the `migrate` service, then starts everything).
 #
 # Network layout is part of the security model (ADR 0001, ADR 0009):
@@ -6,6 +6,8 @@
 #                      no tools, no database, no internet, no model provider.
 #   tools  (internal)  gateway <-> MCP tool servers. Nothing else can reach a tool.
 #   data   (internal)  services <-> Postgres.
+#   temporal (internal) control plane + workers <-> Temporal. Workflow payloads are
+#                      AES-GCM encrypted before they leave a process (ADR 0006).
 #   edge               published ports (127.0.0.1 only) and the gateway's egress to the
 #                      model provider.
 name: interlock
@@ -27,6 +29,13 @@ x-app: &app
     INTERLOCK_DEV_API_KEYS: ${INTERLOCK_DEV_API_KEYS:-dev-admin:admin@aurora-energy.example,dev-pm:pm.aurora@aurora-energy.example,dev-lead:controls.lead@aurora-energy.example,dev-field:field.engineer@aurora-energy.example,dev-borealis:pm.borealis@aurora-energy.example}
     OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     OTEL_SERVICE_NAME: interlock
+
+x-durable-env: &durable-env
+  INTERLOCK_TEMPORAL_ADDRESS: temporal:7233
+  # Service key the worker uses for the control plane's internal routes, and the key that
+  # encrypts workflow history. Dev defaults; set real values in .env.
+  INTERLOCK_WORKER_API_KEY: ${INTERLOCK_WORKER_API_KEY:-dev-worker-key-change-me}
+  INTERLOCK_TEMPORAL_PAYLOAD_KEY: ${INTERLOCK_TEMPORAL_PAYLOAD_KEY:-6465762d6f6e6c792d7061796c6f61642d6b65792d6368616e67652d6d652121}
 
 services:
   postgres:
@@ -82,17 +91,19 @@ services:
     <<: *app
     command: ["interlock-control-plane"]
     environment:
-      <<: *app-env
+      <<: [*app-env, *durable-env]
       INTERLOCK_PORT: "8000"
       INTERLOCK_ANCHOR_DIR: /app/.anchors
       # Keycloak sign-in (tokens obtained via http://localhost:8081, see `make token`).
       INTERLOCK_OIDC_ISSUER: http://localhost:8081/realms/interlock
       INTERLOCK_OIDC_JWKS_URL: http://keycloak:8081/realms/interlock/protocol/openid-connect/certs
       INTERLOCK_OIDC_AUDIENCE: interlock-control-plane
+      INTERLOCK_CORS_ORIGINS: http://localhost:5173
     volumes: ["anchors:/app/.anchors"]
     depends_on:
       migrate: {condition: service_completed_successfully}
-    networks: [edge, data, agents]
+      temporal: {condition: service_healthy}
+    networks: [edge, data, agents, temporal]
     ports: ["127.0.0.1:8000:8000"]
     healthcheck:
       <<: *py-health
@@ -128,6 +139,46 @@ services:
       INTERLOCK_DATA_DIR: /app/data/aurora
       INTERLOCK_ALLOWED_HOSTS: tool-sql:9103
     networks: [tools]
+
+  temporal:
+    # Temporal dev server (in-memory: workflows survive worker restarts, not a restart of
+    # this container). Production uses a Temporal cluster or Temporal Cloud (ADR 0006).
+    image: temporalio/temporal:1.10.2
+    restart: unless-stopped
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--ui-port", "8233", "--log-level", "warn"]
+    networks: [temporal, edge]
+    ports: ["127.0.0.1:8233:8233"]
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  worker:
+    # Runs durable agent runs. Holds one secret (its control-plane service key); model and
+    # tool calls go through the gateway with per-run tokens.  make restart-worker
+    <<: *app
+    command: ["interlock-worker"]
+    environment:
+      <<: *durable-env
+      INTERLOCK_CP_URL: http://control-plane:8000
+      INTERLOCK_GATEWAY_URL: http://gateway:8080
+      OTEL_SDK_DISABLED: "true"
+    depends_on:
+      gateway: {condition: service_healthy}
+      temporal: {condition: service_healthy}
+    networks: [agents, temporal]
+
+  console:
+    build:
+      context: ../../console
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [edge]
+    ports: ["127.0.0.1:5173:8080"]
 
   agent:
     # The reference LLM agent. Runs on demand:  make agent   (or  make agent KEY=dev-field)
@@ -186,6 +237,8 @@ networks:
   tools:
     internal: true
   agents:
+    internal: true
+  temporal:
     internal: true
 
 volumes:

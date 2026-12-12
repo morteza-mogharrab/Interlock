@@ -279,6 +279,68 @@ def finish_run(s: Session, run: Run, status: RunStatus) -> None:
     s.flush()
 
 
+ACTIVE_RUN_STATUSES = (RunStatus.running, RunStatus.waiting_approval)
+
+
+def issue_token_for_run(s: Session, settings: Settings, run: Run) -> tuple[str, int]:
+    """A fresh short-lived token for a durable run, minted when a worker needs one.
+
+    Nothing long-lived sits in workflow history: workers ask for a token per step, and
+    the answer is no once the run is over or its agent is suspended (kill switch).
+    """
+    if run.status not in ACTIVE_RUN_STATUSES:
+        raise Conflict(f"run is {run.status.value}")
+    av = s.get(AgentVersion, run.agent_version_id)
+    agent = s.get(Agent, av.agent_id) if av else None
+    if av is None or agent is None:
+        raise NotFound("agent not found")
+    if agent.status is not AgentStatus.active:
+        raise Conflict(f"agent is {agent.status.value}")
+    ttl = settings.token_ttl_seconds
+    token = issue_run_token(
+        settings,
+        active_key(s),
+        agent_id=str(agent.id),
+        agent_slug=agent.slug,
+        agent_version=av.version,
+        tenant=tenant_slug(s, run.tenant_id),
+        run_id=str(run.id),
+        project=run.project_code,
+        on_behalf_of=run.on_behalf_of,
+        ttl_seconds=ttl,
+        scope_tools=run.scope_tools,
+        parent_run_id=str(run.parent_run_id) if run.parent_run_id else None,
+    )
+    return token, ttl
+
+
+def set_run_status(s: Session, run: Run, status: RunStatus) -> None:
+    """Running <-> waiting for a human. Terminal runs stay terminal."""
+    if status not in ACTIVE_RUN_STATUSES:
+        raise Invalid("only running or waiting_approval")
+    if run.status not in ACTIVE_RUN_STATUSES:
+        raise Conflict(f"run is {run.status.value}")
+    run.status = status
+    s.flush()
+
+
+def complete_run(s: Session, run: Run, status: RunStatus, result: dict[str, Any]) -> bool:
+    """Record a durable run's outcome. Returns False if the run had already ended
+    (for example, cancelled by the kill switch); the result is still kept."""
+    run.result = result
+    if run.status not in ACTIVE_RUN_STATUSES:
+        s.flush()
+        return False
+    finish_run(s, run, status)
+    return True
+
+
+def active_runs_of(s: Session, agent: Agent) -> list[Run]:
+    versions = select(AgentVersion.id).where(AgentVersion.agent_id == agent.id)
+    q = select(Run).where(Run.agent_version_id.in_(versions), Run.status.in_(ACTIVE_RUN_STATUSES))
+    return list(s.execute(q).scalars())
+
+
 def verify_local_token(s: Session, settings: Settings, token: str) -> RunClaims:
     keys = JwksVerifierKeys(static=jwks(s))
     try:
@@ -527,6 +589,13 @@ def decide_approval(
     run = s.get(Run, approval.run_id)
     if run is None:
         raise NotFound("run not found")
+    if approval.status == "pending" and approval.expires_at is not None:
+        expires = approval.expires_at
+        if expires.tzinfo is None:  # SQLite returns naive datetimes
+            expires = expires.replace(tzinfo=UTC)
+        if expires <= datetime.now(UTC):
+            approval.status = "expired"
+            s.flush()
     if approval.status != "pending":
         raise Conflict(f"approval is already {approval.status}")
     if "approver" not in (approver.roles or []) and "admin" not in (approver.roles or []):

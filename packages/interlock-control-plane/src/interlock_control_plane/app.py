@@ -9,10 +9,15 @@ the same hash-chained audit ledger as agent actions.
 
 from __future__ import annotations
 
+import asyncio
+import hmac
+import logging
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -27,6 +32,10 @@ from interlock_control_plane.schemas import (
     ApprovalDecide,
     ApprovalOut,
     AuditOut,
+    InternalApproval,
+    InternalComplete,
+    InternalStatus,
+    InternalToken,
     ManifestApproveIn,
     PolicyIn,
     PolicyOut,
@@ -42,6 +51,7 @@ from interlock_control_plane.schemas import (
     VerifyOut,
 )
 from interlock_core import audit
+from interlock_core import temporal as durable
 from interlock_core.config import Settings, get_settings
 from interlock_core.db import make_engine, make_session_factory
 from interlock_core.keys import jwks
@@ -64,6 +74,21 @@ Operator = Annotated[Principal, Depends(require("operator"))]
 Approver = Annotated[Principal, Depends(require("approver"))]
 
 TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
+DEFAULT_MODEL = "claude-opus-5-5"
+WORKER_ACTOR = "service:worker"
+
+log = logging.getLogger("interlock.control_plane")
+
+
+def require_worker(request: Request, authorization: Annotated[str | None, Header()] = None) -> None:
+    """Internal routes are for Temporal workers, authenticated by a service key."""
+    expected: str = request.app.state.settings.worker_api_key
+    presented = (authorization or "").removeprefix("Bearer ").strip()
+    if not expected or not hmac.compare_digest(presented.encode(), expected.encode()):
+        raise HTTPException(401, "worker credential required")
+
+
+Worker = Annotated[None, Depends(require_worker)]
 
 
 def _version_out(v: AgentVersion) -> AgentVersionOut:
@@ -110,15 +135,49 @@ def _same_tenant(principal: Principal, tenant: str) -> None:
 
 
 def create_app(
-    settings: Settings | None = None, session_factory: sessionmaker[Session] | None = None
+    settings: Settings | None = None,
+    session_factory: sessionmaker[Session] | None = None,
+    temporal_client: Any | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     factory = session_factory or make_session_factory(make_engine(settings.database_url))
-    app = FastAPI(title="Interlock control plane", version="0.2.0")
+    app = FastAPI(title="Interlock control plane", version="0.3.0")
     app.state.sessions = factory
     app.state.settings = settings
     app.state.oidc = OidcVerifier(settings)
+    app.state.temporal = temporal_client
+    temporal_lock = asyncio.Lock()
     errors = (service.NotFound, service.Conflict, service.Forbidden, service.Invalid)
+    origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
+    if origins:
+        # The console is a separate origin. Bearer tokens only: no cookies, no credentials.
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_methods=["GET", "POST", "PUT"],
+            allow_headers=["Authorization", "Content-Type"],
+        )
+
+    async def temporal() -> Any:
+        """The Temporal client, connected on first use (durable runs only)."""
+        if app.state.temporal is None:
+            async with temporal_lock:
+                if app.state.temporal is None:
+                    try:
+                        app.state.temporal = await durable.connect(settings)
+                    except Exception as exc:
+                        raise HTTPException(503, f"durable runs unavailable: {exc}") from exc
+        return app.state.temporal
+
+    async def cancel_workflows(workflow_ids: list[str]) -> None:
+        if not workflow_ids:
+            return
+        client = await temporal()
+        for wid in workflow_ids:
+            try:
+                await client.get_workflow_handle(wid).cancel()
+            except Exception as exc:  # already finished, or Temporal briefly down
+                log.warning("could not cancel workflow %s: %s", wid, exc)
 
     # --- Public -----------------------------------------------------------------------
 
@@ -207,9 +266,26 @@ def create_app(
         return _version_out(v)
 
     @app.post("/v1/tenants/{tenant}/agents/{slug}/suspend", status_code=204)
-    def suspend(tenant: str, slug: str, s: DB, principal: Admin) -> None:
-        """Kill switch: the gateway refuses every call from this agent from now on."""
+    async def suspend(tenant: str, slug: str, s: DB, principal: Admin) -> None:
+        """Kill switch: the gateway refuses every call from this agent within seconds,
+        its active runs are cancelled, and their durable workflows are stopped."""
         _set_status(s, principal, tenant, slug, AgentStatus.suspended)
+        agent = service.get_agent(s, principal.tenant, slug)
+        runs = service.active_runs_of(s, agent)
+        workflow_ids = [r.workflow_id for r in runs if r.workflow_id]
+        for run in runs:
+            service.finish_run(s, run, RunStatus.cancelled)
+        if runs:
+            service.audit_human(
+                s,
+                tenant=tenant,
+                actor=principal.email,
+                action="run/cancel",
+                resource=f"agent:{slug}",
+                detail={"reason": "agent suspended", "runs": [str(r.id) for r in runs]},
+            )
+        s.commit()
+        await cancel_workflows(workflow_ids)
 
     @app.post("/v1/tenants/{tenant}/agents/{slug}/resume", status_code=204)
     def resume(tenant: str, slug: str, s: DB, principal: Admin) -> None:
@@ -235,7 +311,7 @@ def create_app(
     # --- Runs and tokens --------------------------------------------------------------
 
     @app.post("/v1/runs", response_model=RunOut, status_code=201)
-    def start_run(body: RunCreate, s: DB, principal: Operator) -> RunOut:
+    async def start_run(body: RunCreate, s: DB, principal: Operator) -> RunOut:
         if body.tenant and body.tenant != principal.tenant.slug:
             raise HTTPException(403, "other tenants are not visible to you")
         if body.on_behalf_of and body.on_behalf_of.lower() != principal.email.lower():
@@ -264,38 +340,77 @@ def create_app(
             action="run/start",
             resource=f"agent:{agent.slug}",
             run_id=str(run.id),
-            detail={"project": body.project, "budget_usd": body.budget_usd},
+            detail={
+                "project": body.project,
+                "budget_usd": body.budget_usd,
+                "durable": body.durable,
+            },
         )
-        return RunOut(
-            run_id=run.id,
-            status=run.status.value,
-            token=token,
-            expires_in=settings.token_ttl_seconds,
+        if not body.durable:
+            return RunOut(
+                run_id=run.id,
+                status=run.status.value,
+                token=token,
+                expires_in=settings.token_ttl_seconds,
+            )
+
+        version = s.get(AgentVersion, run.agent_version_id)
+        run.workflow_id = durable.workflow_id(str(run.id))
+        run_input = {
+            "run_id": str(run.id),
+            "project": run.project_code,
+            "objective": run.objective,
+            "model": body.model or (version.model if version and version.model else DEFAULT_MODEL),
+            "effort": body.effort,
+            "max_turns": body.max_turns,
+            "max_tokens": 4096,
+            "approval_timeout_seconds": settings.approval_ttl_seconds,
+            "tool_timeout_seconds": settings.durable_tool_timeout_seconds,
+        }
+        # The worker will look the run up by id, so it must be committed first.
+        s.commit()
+        try:
+            client = await temporal()
+            await client.start_workflow(
+                durable.WORKFLOW_NAME,
+                run_input,
+                id=run.workflow_id,
+                task_queue=settings.temporal_task_queue,
+            )
+        except Exception as exc:
+            service.finish_run(s, run, RunStatus.failed)
+            run.result = {"text": "Could not start the durable run.", "stop_reason": "error"}
+            s.commit()
+            if isinstance(exc, HTTPException):
+                raise
+            raise HTTPException(503, f"could not start durable run: {exc}") from exc
+        return RunOut(run_id=run.id, status=run.status.value, workflow_id=run.workflow_id)
+
+    @app.get("/v1/runs", response_model=list[RunStatusOut])
+    def list_runs(
+        s: DB,
+        principal: CurrentPrincipal,
+        limit: Annotated[int, Query(le=200)] = 50,
+        status: str | None = None,
+    ) -> list[RunStatusOut]:
+        q = (
+            select(Run)
+            .where(Run.tenant_id == principal.tenant.id)
+            .order_by(Run.created_at.desc())
+            .limit(limit)
         )
+        if "admin" not in principal.roles:
+            q = q.where(Run.project_code.in_(principal.projects or [""]))
+        if status:
+            q = q.where(Run.status == RunStatus(status))
+        return [_run_status(s, r) for r in s.execute(q).scalars()]
 
     @app.get("/v1/runs/{run_id}", response_model=RunStatusOut)
     def get_run(run_id: uuid.UUID, s: DB, principal: CurrentPrincipal) -> RunStatusOut:
-        run = _visible_run(s, principal, run_id)
-        version = s.get(AgentVersion, run.agent_version_id)
-        agent = s.get(Agent, version.agent_id) if version else None
-        return RunStatusOut(
-            run_id=run.id,
-            agent=agent.slug if agent else "?",
-            agent_version=version.version if version else 0,
-            project=run.project_code,
-            on_behalf_of=run.on_behalf_of,
-            status=run.status.value,
-            budget_usd=float(run.budget_usd),
-            spent_usd=float(run.spent_usd or 0),
-            tokens_in=run.tokens_in or 0,
-            tokens_out=run.tokens_out or 0,
-            model_calls=run.model_calls or 0,
-            parent_run_id=run.parent_run_id,
-            scope_tools=run.scope_tools,
-        )
+        return _run_status(s, _visible_run(s, principal, run_id))
 
     @app.post("/v1/runs/{run_id}/finish", status_code=204)
-    def finish_run(run_id: uuid.UUID, body: RunFinish, s: DB, principal: Operator) -> None:
+    async def finish_run(run_id: uuid.UUID, body: RunFinish, s: DB, principal: Operator) -> None:
         run = _visible_run(s, principal, run_id)
         if run.on_behalf_of.lower() != principal.email.lower() and "admin" not in principal.roles:
             raise HTTPException(403, "only the run's user or an admin can finish it")
@@ -312,6 +427,9 @@ def create_app(
             run_id=str(run.id),
             detail={"status": body.status},
         )
+        if run.workflow_id and body.status == "cancelled":
+            s.commit()
+            await cancel_workflows([run.workflow_id])
 
     def _visible_run(s: Session, principal: Principal, run_id: uuid.UUID) -> Run:
         run = s.get(Run, run_id)
@@ -360,6 +478,65 @@ def create_app(
             run_id=run.id,
             scope=" ".join(run.scope_tools or []),
         )
+
+    # --- Internal: Temporal workers ---------------------------------------------------
+
+    def _run_or_404(s: Session, run_id: uuid.UUID) -> Run:
+        run = s.get(Run, run_id)
+        if run is None or run.workflow_id is None:
+            raise HTTPException(404, "durable run not found")
+        return run
+
+    @app.post("/v1/internal/runs/{run_id}/token", response_model=InternalToken)
+    def internal_token(run_id: uuid.UUID, s: DB, _: Worker) -> InternalToken:
+        run = _run_or_404(s, run_id)
+        try:
+            token, ttl = service.issue_token_for_run(s, settings, run)
+        except errors as exc:
+            raise _err(exc) from exc
+        return InternalToken(token=token, expires_in=ttl)
+
+    @app.post("/v1/internal/runs/{run_id}/status", status_code=204)
+    def internal_status(run_id: uuid.UUID, body: InternalStatus, s: DB, _: Worker) -> None:
+        run = _run_or_404(s, run_id)
+        try:
+            service.set_run_status(s, run, RunStatus(body.status))
+        except service.Conflict:
+            return  # the run already ended (e.g. cancelled); the workflow finds out next step
+        except errors as exc:
+            raise _err(exc) from exc
+
+    @app.post("/v1/internal/runs/{run_id}/complete", status_code=204)
+    def internal_complete(run_id: uuid.UUID, body: InternalComplete, s: DB, _: Worker) -> None:
+        run = _run_or_404(s, run_id)
+        ended_now = service.complete_run(s, run, RunStatus(body.status), body.result)
+        service.audit_human(
+            s,
+            tenant=service.tenant_slug(s, run.tenant_id),
+            actor=WORKER_ACTOR,
+            action="run/complete",
+            resource=f"run:{run.id}",
+            run_id=str(run.id),
+            detail={
+                "status": run.status.value,
+                "reported": body.status,
+                "stop_reason": str(body.result.get("stop_reason", "")),
+                "result_sha256": audit.sha256_json(body.result),
+                "already_ended": not ended_now,
+            },
+        )
+
+    @app.get("/v1/internal/approvals/{approval_id}", response_model=InternalApproval)
+    def internal_approval(approval_id: uuid.UUID, s: DB, _: Worker) -> InternalApproval:
+        a = s.get(Approval, approval_id)
+        if a is None:
+            raise HTTPException(404, "approval not found")
+        status = a.status
+        if status == "pending" and a.expires_at is not None:
+            expires = a.expires_at if a.expires_at.tzinfo else a.expires_at.replace(tzinfo=UTC)
+            if expires <= datetime.now(UTC):
+                a.status = status = "expired"
+        return InternalApproval(id=a.id, status=status)
 
     # --- Users ------------------------------------------------------------------------
 
@@ -467,13 +644,13 @@ def create_app(
             .order_by(Approval.created_at)
         ).all()
         return [
-            _approval_out(a, r)
+            _approval_out(a, r, s)
             for a, r in rows
             if r.project_code in principal.projects or "admin" in principal.roles
         ]
 
     @app.post("/v1/approvals/{approval_id}/decide", response_model=ApprovalOut)
-    def decide(
+    async def decide(
         approval_id: uuid.UUID, body: ApprovalDecide, s: DB, principal: Approver
     ) -> ApprovalOut:
         try:
@@ -490,9 +667,31 @@ def create_app(
             resource=approval.action,
             run_id=str(run.id),
             decision="allow" if body.approve else "deny",
-            detail={"approval_id": str(approval.id), "status": approval.status},
+            detail={
+                "approval_id": str(approval.id),
+                "status": approval.status,
+                "args_sha256": approval.args_sha256,
+            },
         )
-        return _approval_out(approval, run)
+        out = _approval_out(approval, run, s)
+        if run.workflow_id:
+            # Commit first: the workflow re-issues the call as soon as it hears, and the
+            # gateway must see the decision. A lost signal is caught by the workflow's
+            # own check every minute.
+            s.commit()
+            try:
+                client = await temporal()
+                await client.get_workflow_handle(run.workflow_id).signal(
+                    durable.APPROVAL_SIGNAL,
+                    {
+                        "approval_id": str(approval.id),
+                        "approved": approval.status == "approved",
+                        "approver": principal.email,
+                    },
+                )
+            except Exception as exc:
+                log.warning("approval signal to %s failed: %s", run.workflow_id, exc)
+        return out
 
     # --- Audit ------------------------------------------------------------------------
 
@@ -580,7 +779,41 @@ def _tool_out(t: Tool, srv: ToolServer) -> ToolOut:
     )
 
 
-def _approval_out(a: Approval, r: Run) -> ApprovalOut:
+def _run_status(s: Session, run: Run) -> RunStatusOut:
+    version = s.get(AgentVersion, run.agent_version_id)
+    agent = s.get(Agent, version.agent_id) if version else None
+    pending = s.execute(
+        select(Approval.id).where(Approval.run_id == run.id, Approval.status == "pending")
+    ).scalars()
+    return RunStatusOut(
+        run_id=run.id,
+        agent=agent.slug if agent else "?",
+        agent_version=version.version if version else 0,
+        project=run.project_code,
+        on_behalf_of=run.on_behalf_of,
+        status=run.status.value,
+        budget_usd=float(run.budget_usd),
+        spent_usd=float(run.spent_usd or 0),
+        tokens_in=run.tokens_in or 0,
+        tokens_out=run.tokens_out or 0,
+        model_calls=run.model_calls or 0,
+        parent_run_id=run.parent_run_id,
+        scope_tools=run.scope_tools,
+        objective=run.objective,
+        workflow_id=run.workflow_id,
+        result=run.result or {},
+        pending_approvals=list(pending),
+        created_at=run.created_at,
+        finished_at=run.finished_at,
+    )
+
+
+def _approval_out(a: Approval, r: Run, s: Session | None = None) -> ApprovalOut:
+    agent_slug = ""
+    if s is not None:
+        version = s.get(AgentVersion, r.agent_version_id)
+        agent = s.get(Agent, version.agent_id) if version else None
+        agent_slug = agent.slug if agent else ""
     return ApprovalOut(
         id=a.id,
         run_id=r.id,
@@ -591,4 +824,8 @@ def _approval_out(a: Approval, r: Run) -> ApprovalOut:
         status=a.status,
         approver=a.approver,
         created_at=a.created_at,
+        arguments=dict((a.request or {}).get("arguments") or {}),
+        args_sha256=a.args_sha256,
+        expires_at=a.expires_at,
+        agent=agent_slug,
     )

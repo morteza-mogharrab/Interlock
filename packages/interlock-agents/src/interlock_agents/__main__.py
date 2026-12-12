@@ -47,7 +47,44 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="run SQL through the cost-analyst sub-agent (token exchange)",
     )
+    p.add_argument(
+        "--durable",
+        action="store_true",
+        help="run on a Temporal worker instead of in this process; prints progress",
+    )
     return p.parse_args(argv)
+
+
+async def run_durable(args: argparse.Namespace) -> dict[str, Any]:
+    """Start a durable run and follow it until it ends (approvals happen elsewhere)."""
+    headers = {"Authorization": f"Bearer {args.api_key}"}
+    async with httpx.AsyncClient(base_url=args.control_plane, headers=headers, timeout=30) as cp:
+        body = {
+            "agent_slug": args.agent,
+            "project": args.project,
+            "objective": args.objective,
+            "budget_usd": args.budget,
+            "durable": True,
+            "model": args.model,
+            "effort": args.effort,
+        }
+        r = await cp.post("/v1/runs", json=body)
+        if r.status_code != 201:
+            raise SystemExit(f"could not start run: HTTP {r.status_code} {r.text}")
+        run_id = r.json()["run_id"]
+        print(f"durable run {run_id} started (workflow {r.json()['workflow_id']})")
+        last = ""
+        while True:
+            run: dict[str, Any] = (await cp.get(f"/v1/runs/{run_id}")).json()
+            if run["status"] != last:
+                last = run["status"]
+                extra = ""
+                if last == "waiting_approval":
+                    extra = f": approval {', '.join(map(str, run['pending_approvals']))}"
+                print(f"  {last}{extra}")
+            if last in ("succeeded", "failed", "cancelled"):
+                return run
+            await asyncio.sleep(1)
 
 
 async def run_cli(args: argparse.Namespace) -> tuple[AgentResult, dict[str, Any], list[Any]]:
@@ -91,6 +128,10 @@ async def run_cli(args: argparse.Namespace) -> tuple[AgentResult, dict[str, Any]
 
 def main(argv: list[str] | None = None) -> None:
     args = _args(argv)
+    if args.durable:
+        final = asyncio.run(run_durable(args))
+        print("\n" + str(final["result"].get("text", "")))
+        sys.exit(0 if final["status"] == "succeeded" else 1)
     result, run, events = asyncio.run(run_cli(args))
     print(f"\n=== {args.agent} on {args.project} for {run['on_behalf_of']} ===\n")
     print(result.text)

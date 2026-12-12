@@ -20,6 +20,13 @@ changing code. These rules are not optional.
   `context_map` for every argument a policy needs (ADR 0013).
 - `on_behalf_of` always comes from the signed-in human, never from a request body.
 - Data is synthetic. Never add real company, customer or employee data.
+- Never put run tokens, API keys or other secrets into Temporal workflow inputs, signals
+  or results: workers fetch tokens per step (ADR 0006). Workflow code stays
+  deterministic: model and tool calls only as activities.
+- Every tool call from a durable run carries an idempotency key, and new side-effecting
+  tools must be safe to replay through the gateway's ledger (ADR 0015).
+- Approvals are grants for exact arguments, used once, before expiry (ADR 0004). Never
+  add a path that executes a `require_approval` action without consuming a grant.
 
 ## Conventions
 - Python 3.12+, typed (`mypy --strict` passes), Ruff for lint and format, line length 100.
@@ -27,7 +34,9 @@ changing code. These rules are not optional.
 - Database changes: edit `models.py`, then `uv run alembic revision --autogenerate`, then
   review the migration by hand. Migrations must downgrade cleanly.
 - Tests: unit tests next to the area (`tests/test_<area>.py`); anything crossing HTTP
-  boundaries goes in `tests/test_e2e.py`.
+  boundaries goes in `tests/test_e2e.py`; anything needing a real Temporal server goes in
+  `tests/test_durable.py` (set `TEMPORAL_CLI_PATH` or put `temporal` on PATH).
+- Console: `console/` (React + TypeScript + Vite). `npm run build` must pass.
 
 ## Before you say you are done
 ```bash

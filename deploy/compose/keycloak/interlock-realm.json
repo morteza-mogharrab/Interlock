@@ -25,7 +25,11 @@
             "id.token.claim": "false"
           }
         }
-      ]
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173/*"
+      }
     },
     {
       "clientId": "interlock-cli",

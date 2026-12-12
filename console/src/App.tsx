@@ -1,0 +1,115 @@
+import { useEffect, useMemo, useState } from "react";
+import { api, type Me } from "./api";
+import { currentSession, oidc, signOut, devKeySession, type Session } from "./auth";
+import { Agents } from "./pages/Agents";
+import { Approvals } from "./pages/Approvals";
+import { AuditLog } from "./pages/AuditLog";
+import { Policies } from "./pages/Policies";
+import { RunDetail } from "./pages/RunDetail";
+import { Runs } from "./pages/Runs";
+
+type Route = { page: "runs" | "run" | "approvals" | "audit" | "agents" | "policies"; id?: string };
+
+function parse(hash: string): Route {
+  const [page, id] = hash.replace(/^#\/?/, "").split("/");
+  if (page === "run" && id) return { page: "run", id };
+  if (["approvals", "audit", "agents", "policies"].includes(page)) return { page: page as Route["page"] };
+  return { page: "runs" };
+}
+
+export function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [me, setMe] = useState<Me | null>(null);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [route, setRoute] = useState<Route>(parse(window.location.hash));
+
+  useEffect(() => {
+    currentSession()
+      .then(setSession)
+      .catch((e) => setError(String(e)))
+      .finally(() => setReady(true));
+    const onHash = () => setRoute(parse(window.location.hash));
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  const client = useMemo(() => (session ? api(session.token) : null), [session]);
+
+  useEffect(() => {
+    if (!client) return;
+    client
+      .me()
+      .then(setMe)
+      .catch((e) => {
+        setError(`Sign-in was not accepted: ${e.message}`);
+        setSession(null);
+      });
+  }, [client]);
+
+  if (!ready) return <p className="muted pad">Loading…</p>;
+  if (!session || !client) return <SignIn error={error} onDevKey={(k) => setSession(devKeySession(k))} />;
+  if (!me) return <p className="muted pad">Checking your access…</p>;
+
+  const isApprover = me.roles.includes("approver") || me.roles.includes("admin");
+  const nav: [Route["page"], string][] = [
+    ["runs", "Runs"],
+    ["approvals", "Approvals"],
+    ["audit", "Audit"],
+    ["agents", "Agents"],
+    ["policies", "Policies"],
+  ];
+  return (
+    <div className="shell">
+      <header>
+        <strong>Interlock</strong>
+        <nav>
+          {nav.map(([page, label]) => (
+            <a key={page} href={`#/${page}`} className={route.page === page ? "active" : ""}>
+              {label}
+            </a>
+          ))}
+        </nav>
+        <span className="who">
+          {me.email} · {me.roles.join(", ")}
+          <button className="link" onClick={() => void signOut(session).then(() => setSession(null))}>
+            Sign out
+          </button>
+        </span>
+      </header>
+      <main>
+        {route.page === "runs" && <Runs api={client} me={me} />}
+        {route.page === "run" && route.id && <RunDetail api={client} runId={route.id} me={me} />}
+        {route.page === "approvals" &&
+          (isApprover ? <Approvals api={client} me={me} /> : <p>Approvals need the approver role.</p>)}
+        {route.page === "audit" && <AuditLog api={client} />}
+        {route.page === "agents" && <Agents api={client} me={me} />}
+        {route.page === "policies" && <Policies api={client} />}
+      </main>
+    </div>
+  );
+}
+
+function SignIn({ error, onDevKey }: { error: string | null; onDevKey: (key: string) => void }) {
+  const [key, setKey] = useState("dev-pm");
+  return (
+    <div className="signin">
+      <h1>Interlock</h1>
+      <p className="muted">Governed runtime for enterprise AI agents.</p>
+      {error && <p className="error">{error}</p>}
+      <button onClick={() => void oidc.signinRedirect()}>Sign in with Keycloak</button>
+      <details>
+        <summary>Development keys</summary>
+        <p className="muted">Only accepted when the control plane runs in dev mode.</p>
+        <select value={key} onChange={(e) => setKey(e.target.value)}>
+          <option value="dev-pm">dev-pm (operator, Aurora)</option>
+          <option value="dev-lead">dev-lead (approver, Aurora)</option>
+          <option value="dev-admin">dev-admin (admin)</option>
+          <option value="dev-field">dev-field (operator, engineering)</option>
+          <option value="dev-borealis">dev-borealis (Borealis)</option>
+        </select>
+        <button onClick={() => onDevKey(key)}>Use key</button>
+      </details>
+    </div>
+  );
+}

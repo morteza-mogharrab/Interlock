@@ -61,6 +61,32 @@ class Settings(BaseSettings):
     model_prices_json: str = ""
     model_timeout_seconds: float = 600.0
 
+    # --- Durable execution (ADR 0006) ----------------------------------------------
+    # Empty disables durable runs (the in-process agent still works).
+    temporal_address: str = ""
+    temporal_namespace: str = "default"
+    temporal_task_queue: str = "interlock-agents"
+    # The worker's service credential for the control plane's /v1/internal endpoints.
+    worker_api_key: str = ""
+    approval_ttl_seconds: int = 86_400
+    # How long a tool step may run before Temporal retries it on another worker.
+    durable_tool_timeout_seconds: int = 60
+    # 32-byte key (hex) to encrypt workflow payloads (prompts, tool results) in Temporal's
+    # history with AES-GCM. Empty stores them in clear text: dev only.
+    temporal_payload_key: str = ""
+
+    # --- Gateway performance and abuse limits (Phase 2) ----------------------------
+    # Caller facts (agent status, run, user) are cached this long; it bounds how long a
+    # kill switch takes to bite. Must stay well under 5 seconds.
+    caller_cache_seconds: float = 2.0
+    rate_limit_run_per_minute: int = 120
+    rate_limit_agent_per_minute: int = 600
+    # A tool call stuck "in progress" this long is re-sent with the same idempotency key.
+    idempotency_stale_seconds: float = 30.0
+
+    # Browser origins allowed to call the control plane (the console).
+    cors_origins: str = "http://localhost:5173"
+
     # --- Audit anchoring (ADR 0007) ----------------------------------------------------
     anchor_dir: str = ".anchors"
 

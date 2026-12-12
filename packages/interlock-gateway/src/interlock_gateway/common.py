@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -16,6 +19,7 @@ from interlock_core.db import session_scope
 from interlock_core.policy import Decision
 from interlock_core.telemetry import current_trace_id
 from interlock_core.tokens import KeyResolver, TokenError, verify_run_token
+from interlock_gateway.limits import SlidingWindowLimiter
 from interlock_gateway.providers import ModelProvider
 from interlock_gateway.registry import (
     CallerContext,
@@ -42,6 +46,10 @@ class GatewayState:
     policies: PolicyStore
     provider: ModelProvider
     manifests: dict[str, ManifestEntry] = field(default_factory=dict)
+    limiter: SlidingWindowLimiter = field(default_factory=SlidingWindowLimiter)
+    # token sha256 -> (cached until, caller). Bounds kill-switch latency (ADR 0005).
+    callers: dict[str, tuple[float, CallerContext]] = field(default_factory=dict)
+    callers_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 class AuthFailure(Exception):
@@ -61,15 +69,39 @@ def bearer_token(request: Request) -> str | None:
 def authenticate(gw: GatewayState, token: str | None) -> CallerContext:
     if not token:
         raise AuthFailure(401, "missing bearer run token")
+    key = hashlib.sha256(token.encode()).hexdigest()
+    now = time.monotonic()
+    ttl = gw.settings.caller_cache_seconds
+    if ttl > 0:
+        with gw.callers_lock:
+            hit = gw.callers.get(key)
+        if hit and hit[0] > now and hit[1].claims.expires_at > time.time():
+            return hit[1]
     try:
         claims = verify_run_token(gw.settings, gw.keys, token)
     except TokenError as exc:
         raise AuthFailure(401, f"invalid run token: {exc}") from exc
     try:
         with session_scope(gw.sessions) as s:
-            return load_caller(s, claims)
+            caller = load_caller(s, claims)
     except RegistryError as exc:
+        with gw.callers_lock:
+            gw.callers.pop(key, None)
         raise AuthFailure(403, str(exc)) from exc
+    if ttl > 0:
+        with gw.callers_lock:
+            if len(gw.callers) > 10_000:  # crude bound; entries are tiny and short-lived
+                gw.callers.clear()
+            gw.callers[key] = (now + ttl, caller)
+    return caller
+
+
+def rate_limited(gw: GatewayState, caller: CallerContext) -> bool:
+    s = gw.settings
+    return not (
+        gw.limiter.allow(f"run:{caller.claims.run_id}", s.rate_limit_run_per_minute)
+        and gw.limiter.allow(f"agent:{caller.claims.agent_id}", s.rate_limit_agent_per_minute)
+    )
 
 
 def http_error(status: int, message: str) -> JSONResponse:

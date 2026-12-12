@@ -158,8 +158,10 @@ class Run(TimestampMixin, Base):
     status: Mapped[RunStatus] = mapped_column(
         Enum(RunStatus, name="run_status"), default=RunStatus.running
     )
-    budget_usd: Mapped[float] = mapped_column(Numeric(10, 4), default=1.0)
-    spent_usd: Mapped[float] = mapped_column(Numeric(10, 4), default=0)
+    budget_usd: Mapped[float] = mapped_column(Numeric(12, 6), default=1.0)
+    spent_usd: Mapped[float] = mapped_column(Numeric(12, 6), default=0)
+    # Money held for in-flight model calls (ADR 0012): spent + reserved never exceeds budget.
+    reserved_usd: Mapped[float] = mapped_column(Numeric(12, 6), default=0)
     tokens_in: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
     model_calls: Mapped[int] = mapped_column(Integer, default=0)
@@ -167,6 +169,9 @@ class Run(TimestampMixin, Base):
     # Sub-runs created by token exchange may only use a subset of the parent's tools.
     scope_tools: Mapped[list[Any] | None] = mapped_column(JSONType, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Durable runs (ADR 0006) execute as a Temporal workflow with this id.
+    workflow_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    result: Mapped[dict[str, Any]] = mapped_column(default=dict)  # final answer, stop reason
 
 
 class Task(TimestampMixin, Base):
@@ -237,6 +242,26 @@ class Approval(TimestampMixin, Base):
     approver: Mapped[str | None] = mapped_column(String(200), nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # An approval authorises these exact arguments, once (ADR 0004).
+    args_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consumed_key: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
+class ToolCallRecord(TimestampMixin, Base):
+    """Idempotency ledger for tool calls (ADR 0015). A retried call with the same key gets
+    the recorded result instead of a second side effect."""
+
+    __tablename__ = "tool_call_record"
+    __table_args__ = (UniqueConstraint("run_id", "idempotency_key"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("run.id"))
+    idempotency_key: Mapped[str] = mapped_column(String(200))
+    tool: Mapped[str] = mapped_column(String(200))
+    args_sha256: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="in_progress")  # | done
+    response: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class MemoryItem(TimestampMixin, Base):

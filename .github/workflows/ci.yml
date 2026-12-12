@@ -30,6 +30,11 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv sync --frozen
+      - name: Temporal CLI (for the durable-execution tests)
+        run: |
+          curl -sSL https://github.com/temporalio/cli/releases/download/v1.10.2/temporal_cli_1.10.2_linux_amd64.tar.gz \
+            | tar -xz -C "$RUNNER_TEMP" temporal
+          echo "TEMPORAL_CLI_PATH=$RUNNER_TEMP/temporal" >> "$GITHUB_ENV"
       - name: Lint
         run: uv run ruff check . && uv run ruff format --check .
       - name: Type check
@@ -45,6 +50,19 @@ jobs:
         env:
           INTERLOCK_TEST_DATABASE_URL: postgresql+psycopg://interlock:interlock@localhost:5432/interlock_test
         run: uv run pytest -q
+
+  console:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
 
   compose:
     runs-on: ubuntu-latest
@@ -64,9 +82,11 @@ jobs:
       - name: Bring the stack up and run the demo
         run: |
           docker compose -f deploy/compose/docker-compose.yml up -d --build --wait \
-            postgres migrate gateway control-plane tool-documents tool-email
+            postgres migrate temporal gateway control-plane worker tool-documents tool-email tool-sql
           pip install uv && uv sync --frozen
           uv run python scripts/demo_phase0.py
+          INTERLOCK_COMPOSE="docker compose -f deploy/compose/docker-compose.yml" \
+            uv run python scripts/demo_phase2.py
       - name: Logs on failure
         if: failure()
         run: docker compose -f deploy/compose/docker-compose.yml logs

@@ -37,6 +37,9 @@ def make_settings(db_url: str, **overrides: object) -> Settings:
         "registry_refresh_seconds": 0.0,
         "manifest_ttl_seconds": 0.0,
         "model_provider": "mock",
+        # Deterministic tests: no caller caching unless a test asks for it.
+        "caller_cache_seconds": 0.0,
+        "worker_api_key": "test-worker-key",
     }
     base.update(overrides)
     return Settings(**base)  # type: ignore[arg-type]

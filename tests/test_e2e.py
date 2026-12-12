@@ -91,11 +91,12 @@ def stack(e2e_env, ports) -> Iterator[dict[str, str]]:
     from interlock_control_plane.app import create_app as cp_app
     from interlock_gateway.app import create_app as gw_app
     from interlock_tools import documents, email_tool, sql_tool
+    from interlock_tools.serving import build_app
 
     with (
-        _Server(documents.app, ports["docs"]),
-        _Server(email_tool.app, ports["email"]),
-        _Server(sql_tool.app, ports["sql"]),
+        _Server(build_app(documents.server), ports["docs"]),
+        _Server(build_app(email_tool.server), ports["email"]),
+        _Server(build_app(sql_tool.server), ports["sql"]),
         _Server(cp_app(settings, session_factory=sessions), ports["cp"]),
         _Server(gw_app(settings, session_factory=sessions), ports["gw"]),
     ):

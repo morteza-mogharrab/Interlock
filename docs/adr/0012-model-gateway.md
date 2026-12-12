@@ -35,6 +35,13 @@ point with one identity, one policy engine and one ledger is the product. LiteLL
 added later as a *provider* behind this endpoint for non-Anthropic models.
 
 ## Consequences
-- Budget enforcement is check-then-charge: a single in-flight call can overshoot the
-  budget by its own cost. Phase 2 adds reservations against `max_tokens`.
+- Budgets use reservations (Phase 2): before forwarding, the gateway holds an upper-bound
+  estimate (input size plus `max_tokens` at the requested model's price) with a
+  conditional update that succeeds only if `spent + reserved + estimate <= budget`, then
+  settles to the real cost. Concurrent calls cannot overshoot. A provider error releases
+  the hold.
+- Per-run and per-agent sliding-window rate limits apply to model and tool calls
+  (`INTERLOCK_RATE_LIMIT_RUN_PER_MINUTE`, `..._AGENT_PER_MINUTE`); a model call over the
+  limit gets HTTP 429 `rate_limit_error`, a tool call gets `deny` (`rate-limit`). The
+  limiter is per gateway process; a shared limiter (Redis) is Phase 5 work.
 - No streaming until the console needs it (Phase 3).

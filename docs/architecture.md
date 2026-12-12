@@ -1,4 +1,4 @@
-# Architecture (Phase 1 view)
+# Architecture (Phase 2 view)
 
 ```
                 ┌──────────────────── control plane :8000 ─────────────────────┐
@@ -24,8 +24,21 @@
   traces ──▶ OTel Collector ──▶ Tempo ──▶ Grafana :3000    └──────────────────┘
 ```
 
-Each later phase adds one box (Temporal, context broker, A2A router, console) without
-changing the gateway steps.
+Phase 2 adds the durable-execution box without changing the gateway steps:
+
+```
+  console :5173 ──OIDC/PKCE──▶ control plane ──start workflow / signal / cancel──▶ Temporal
+  (React)                       │  ▲ internal routes (worker service key):        (temporal
+                                │  │ token per step, status, complete, approval     network,
+                                │  │                                                AES-GCM
+   ┌─ agents + temporal nets ───┼──┴──────┐                                         payloads)
+   │ interlock-worker            │        │◀──── activities: call_model, call_tool ──┘
+   │ AgentRunWorkflow            └───────▶│ gateway (same six steps, plus: rate limit,
+   └──────────────────────────────────────┘ idempotency ledger, approval grant check,
+                                             budget reservation)
+```
+
+Later phases add the context broker and A2A router the same way.
 
 ## Request walk-through: a model call followed by a tool call
 
@@ -45,3 +58,23 @@ changing the gateway steps.
    `approve-outbound-email`, an `approval` row is filed, and a structured refusal returns.
 4. Every outcome is one audit row and one `execute_tool` span carrying the audit id;
    nothing reaches the email server unless the decision is `allow`.
+
+## Walk-through: a durable run that needs approval (Phase 2)
+
+1. The PM starts a run with `durable: true`. The control plane writes the run, commits,
+   and starts `AgentRunWorkflow` with only ids, objective and limits as input.
+2. The worker's activities ask the control plane for a run token (service key), call the
+   model gateway and the MCP gateway exactly as the in-process agent would. Each tool
+   call carries the idempotency key `<workflow id>:<tool_use id>`.
+3. `send_email` to an internal address: Cedar says `require_approval`. The gateway files
+   an approval bound to the argument hash and refuses. The workflow sets the run to
+   `waiting_approval` and waits for a Signal. Workers can die and restart meanwhile.
+4. An approver (not the PM) approves in the console. The control plane commits the
+   decision and signals the workflow. The workflow re-sends the same call with
+   `_meta["io.interlock/approval_id"]`. The gateway checks run, action, argument hash,
+   expiry and single use, marks the grant consumed, and forwards. Audit records the
+   approver.
+5. If the worker dies after the tool ran but before Temporal recorded it, the retried
+   activity sends the same key and the gateway replays the recorded result.
+6. The workflow reports the result to the control plane, which stores it on the run and
+   writes a `run/complete` audit row with its hash.

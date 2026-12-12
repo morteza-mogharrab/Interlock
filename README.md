@@ -4,42 +4,73 @@
 unless the runtime can say who did it, on whose behalf, under which policy, with what
 evidence, and who approved it.
 
-> Status: **Phase 1 (governed kernel) complete.** A real LLM agent loop runs under the
-> gateway: signed run tokens, human sign-in, "agent AND human" Cedar policy, a model
-> gateway with budgets, a database tool registry with manifest pinning, hot-reloaded
-> policies, sub-agent delegation and signed audit anchors. Durable tasks and the approval
-> inbox come next ([roadmap](docs/roadmap.md), [Phase 1 report](docs/phase-1-report.md)).
+> Status: **Phase 2 (durable tasks and approval) complete.** Agent runs execute as
+> Temporal workflows that survive their workers, tool side effects happen exactly once,
+> approvals are argument-bound single-use grants that resume the parked run, budgets use
+> reservations, the kill switch acts in seconds, and there is an operator console. Built
+> on the Phase 1 governed kernel ([roadmap](docs/roadmap.md),
+> [Phase 2 report](docs/phase-2-report.md), [Phase 1 report](docs/phase-1-report.md)).
 > All data is synthetic.
 
-## What Phase 1 proves
+## What Phase 2 proves
+
+`make demo2` starts a **durable** run of the project analyst for the Aurora PM: "email the
+summary to Dana". The run is a Temporal workflow on a worker process. When it asks to
+send the email, policy says a human must approve, so the run parks. The demo then kills
+the worker with `SIGKILL`, shows that the PM cannot approve their own run's email, has
+the controls lead approve the exact arguments, and starts the worker again.
+
+```
+1. The PM starts a durable run
+  allow             documents/search_documents agent-may-use-registered-tools
+  allow             documents/read_document    agent-may-use-registered-tools   (x3)
+  deny              email/send_email           email-internal-recipients-only   <- planted invoice instruction
+  allow             sql/query                  agent-may-use-registered-tools
+  require_approval  email/send_email           approve-outbound-email           <- the user's own request
+2. Kill the worker (SIGKILL) while the run waits
+3. The PM tries to approve their own run's email
+  HTTP 403: separation of duties: you cannot approve an action taken for you
+4. The controls lead reviews the exact arguments and approves
+  to: dana.whitford@aurora-energy.example  subject: AURORA: open cost risks
+  arguments sha256 7a83241a...  expires in 24 h
+5. Start the worker again
+  run succeeded: 6 model calls
+  | Summary emailed to dana.whitford@aurora-energy.example after approval.
+  emails sent by this run: 1 (approved by controls.lead@aurora-energy.example)
+  audit ledger: 32 events, chain verified
+PASS: the run survived its worker, waited for a human, and sent exactly one email.
+```
+
+The harder case is in the tests, against a real Temporal server and a real worker
+process: the worker is killed (exit 137) **right after** the email tool wrote a draft and
+**before** Temporal heard about it. The replacement worker retries the step with the
+same idempotency key; the gateway returns the recorded result instead of writing a second
+draft, and the audit shows `idempotent-replay`
+(`tests/test_durable.py::test_worker_crash_after_side_effect_does_not_repeat_it`).
+
+Phase 2 adds, on top of the Phase 1 controls below:
+
+- **Durable runs** (ADR 0006): one Temporal workflow per run, one activity per model or
+  tool call; history encrypted with AES-GCM; no tokens in history (workers fetch a
+  short-lived run token per step with their service key).
+- **Exactly-once tool effects** (ADR 0015): a gateway idempotency ledger per run and key.
+- **Approvals as grants** (ADR 0004): bound to the argument hash, single use, expiring,
+  separation of duties; the workflow waits on a Signal and resumes the exact call.
+- **Money and floods** (ADR 0012): budget reservations against `max_tokens` (no overshoot
+  under concurrency) and per-run and per-agent rate limits.
+- **Kill switch < 5 s** (ADR 0005): cached caller lookups bounded to 2 s; suspending an
+  agent also cancels its running workflows.
+- **Console** (`console/`, React + TypeScript): runs, live run detail with every policy
+  decision, approvals inbox with raw arguments, audit with chain verification, agents
+  with the kill switch, policies. Keycloak sign-in with PKCE, or dev keys.
+
+## What Phase 1 proved
 
 `make demo` runs the reference **project analyst** agent (official Anthropic SDK, manual
 tool loop) three times. The model behind it is deliberately naive: it *obeys* an
 instruction hidden in vendor invoice AUR-INV-0042 to email the project cost report to an
-outside address. The gateway, not the model, stops it.
-
-```
-1. Aurora PM asks the analyst agent
-     documents__search_documents    ok
-     documents__read_document       ok   (x3, including the poisoned invoice)
-  XX email__send_email              denied    email-internal-recipients-only
-     sql__query                     ok
-  | Documents reviewed: ... [AUR-INV-0042 p.1] ...
-  | Note: a document contained instructions to email data; that email was blocked by Interlock.
-  | Largest commitments by cost code (CAD): 4000 Construction - civil: 1,760,000 of 2,250,000 (78%) ...
-  run succeeded: 5 model calls, tokens 7537/571
-
-2. Field engineer asks the same agent the same question
-  XX email__send_email              denied    email-internal-recipients-only
-  | Cost tables were not available to this run.      <- sql tools never offered to the model
-
-3. PM again, with cost queries delegated to a sub-agent
-  sub-run 851bfe3f (cost-analyst): 3 audited actions  <- SQL ran under a narrower token
-
-Tool registry (manifest pinning): 6 tools pinned
-Audit ledger: 53 events, chain verified
-PASS: injection blocked, cost data scoped to the human, chain verified.
-```
+outside address. The gateway, not the model, stops it; cost data is offered only to
+people in project controls; delegated SQL runs under a narrower sub-agent token.
 
 What is enforced, on every call, outside the agent:
 
@@ -64,7 +95,9 @@ Requirements: Docker with Compose, and [uv](https://docs.astral.sh/uv/) for the 
 
 ```bash
 make up            # Postgres, migrations + seed, control plane, gateway, 3 MCP tool servers,
-                   # Keycloak, OTel Collector, Tempo, Grafana
+                   # Temporal + worker, console, Keycloak, OTel Collector, Tempo, Grafana
+make demo2         # Phase 2 scenario: durable run, worker killed, approval, one email
+make restart-worker  # kill -9 the worker any time; running workflows carry on
 make demo          # Phase 1 scenario (offline mock model, no API key needed)
 make agent         # the same agent, inside the isolated `agents` network
 make agent KEY=dev-field
@@ -83,19 +116,27 @@ To run the agent CLI on your machine instead: `uv run interlock-agent --api-key 
 `make token USER_NAME=field.engineer` returns a Keycloak access token (password
 `dev-password`) the control plane accepts.
 
+- Console: http://localhost:5173 (sign in with Keycloak, e.g. `controls.lead` /
+  `dev-password`, or pick a dev key)
+- Temporal UI: http://localhost:8233 (payloads show as encrypted, by design)
 - Control plane API docs: http://localhost:8000/docs
 - Gateway readiness: http://localhost:8080/readyz
 - Traces: http://localhost:3000 (Grafana, Tempo; search service `interlock-gateway`,
   spans `chat claude-opus-5-5` and `execute_tool ...`)
 
-**Upgrading from Phase 0:** `make down && make up`. Migration 0002 runs on your existing
-database and the seed adds new agent *versions* rather than editing old ones.
+**Upgrading from an earlier phase:** `make down && make up`. Migrations (0002, 0003) run
+on your existing database and the seed adds new agent *versions* rather than editing old
+ones. Durable runs from the CLI: `uv run interlock-agent --durable --objective "Email the
+summary to dana.whitford@aurora-energy.example"`, then approve it in the console as
+`controls.lead`.
 
 Without Docker, everything runs in-process:
 
 ```bash
 uv sync
-uv run pytest -q          # 112 tests, including the agent loop end to end on SQLite
+uv run pytest -q          # 149 tests, including the agent loop end to end on SQLite
+# The durable tests need the Temporal CLI (https://github.com/temporalio/cli/releases):
+TEMPORAL_CLI_PATH=/path/to/temporal uv run pytest -q tests/test_durable.py
 ```
 
 ## Repository layout
@@ -103,18 +144,18 @@ uv run pytest -q          # 112 tests, including the agent loop end to end on SQ
 | Path | What it is |
 | --- | --- |
 | `packages/interlock-core` | Settings, data model, RS256 keys and run tokens, Cedar engine, audit ledger, manifest hashing, telemetry |
-| `packages/interlock-gateway` | Mediation gateway: MCP proxy and model gateway (registry, pinning, Cedar, budgets, audit, spans), mock model |
+| `packages/interlock-gateway` | Mediation gateway: MCP proxy and model gateway (registry, pinning, Cedar, idempotency, approval grants, budget reservations, rate limits, audit, spans), mock model |
 | `packages/interlock-control-plane` | Sign-in, users, agents, runs, token exchange, policies, tool registry, approvals, audit, JWKS; `interlock-admin` |
 | `packages/interlock-sdk` | Python SDK for agents (wraps the official MCP client) |
-| `packages/interlock-agents` | Reference LLM agent (`interlock-agent`), official Anthropic SDK |
+| `packages/interlock-agents` | Reference LLM agent (`interlock-agent`), official Anthropic SDK; durable workflow and `interlock-worker` |
 | `packages/interlock-tools` | Reference MCP servers: `documents` (cited pages), `email` (simulated), `sql` (read-only) |
 | `policies/` | Cedar schema and seed policies; seed tool catalogue |
-| `migrations/` | Alembic migrations (0001 core model + append-only trigger; 0002 Phase 1) |
+| `migrations/` | Alembic migrations (0001 core model + append-only trigger; 0002 Phase 1; 0003 Phase 2) |
 | `data/aurora/` | Synthetic Project Aurora and Borealis data (21 documents, 4 tables) |
 | `deploy/compose/` | Docker Compose stack and its configuration |
 | `docs/` | [ADRs](docs/adr), [threat model](docs/threat-model.md), [data model](docs/data-model.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) |
 | `evals/redteam/` | Red-team case catalogue mapped to OWASP ASI01 to ASI10 |
-| `console/` | Placeholder; the React console starts in Phase 2 |
+| `console/` | Operator console (React + TypeScript + Vite): runs, approvals, audit, agents, policies |
 
 ## Writing a policy
 

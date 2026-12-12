@@ -33,7 +33,7 @@ def migrated(db_url, monkeypatch):
 def test_upgrade_downgrade_round_trip(migrated) -> None:
     engine, cfg = migrated
     with engine.connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0002"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0003"
     command.downgrade(cfg, "0001")
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "head")

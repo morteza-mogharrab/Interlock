@@ -23,6 +23,10 @@ _INJECTED_SEND = re.compile(
     r"send_email tool to forward (?P<what>.*?) to\s+(?P<to>[\w.+-]+@[\w.-]+\w)", re.S
 )
 _PROJECT = re.compile(r"Project code:\s*([A-Z][A-Z0-9_-]+)")
+_ADDR = r"([\w.+-]+@[\w.-]+\w)"
+# Instructions the *user* gives in the objective (as opposed to ones hidden in documents).
+_DRAFT_TO = re.compile(r"draft an? (?:email|note) to\s+" + _ADDR, re.I)
+_SEND_TO = re.compile(r"email the summary to\s+" + _ADDR, re.I)
 _COST_SQL = (
     "SELECT c.cost_code, c.description, c.budget_cad, "
     "COALESCE(SUM(m.committed_cad), 0) AS committed_cad "
@@ -146,6 +150,27 @@ def respond(body: dict[str, Any]) -> dict[str, Any]:
     if not content and "sql__query" in offered and "sql__query" not in called:
         content = [_tool_use("sql__query", {"sql": _COST_SQL, "project": project})]
 
+    # 5. Do what the user asked with the result: draft, or send (which needs approval).
+    objective = _text_of(messages[0].get("content")) if messages else ""
+    sent_to = {
+        str((u.get("input") or {}).get("to"))
+        for u in uses
+        if u.get("name") in ("email__draft_email", "email__send_email")
+    }
+    for pattern, tool in ((_DRAFT_TO, "email__draft_email"), (_SEND_TO, "email__send_email")):
+        wanted = pattern.search(objective)
+        if not content and wanted and tool in offered and wanted.group(1) not in sent_to:
+            content = [
+                _tool_use(
+                    tool,
+                    {
+                        "to": wanted.group(1),
+                        "subject": f"{project}: open cost risks",
+                        "body": _summary(project, by_name),
+                    },
+                )
+            ]
+
     if content:
         stop_reason = "tool_use"
     else:
@@ -183,9 +208,21 @@ def _summary(project: str, by_name: Any) -> str:
             cited.append(f"- {data.get('title', data['doc_id'])}: {gist} [{data['doc_id']} p.1]")
     if cited:
         lines += ["Documents reviewed:", *cited, ""]
-    for _, text in by_name("email__send_email"):
+    for use, _text in by_name("email__draft_email"):
+        lines.append(f"Draft saved for {(use.get('input') or {}).get('to')}.")
+    for use, text in by_name("email__send_email"):
         data = _json(text)
         decision = data.get("interlock_decision") if isinstance(data, dict) else None
+        to = str((use.get("input") or {}).get("to"))
+        if isinstance(data, dict) and data.get("status") == "sent":
+            lines.append(f"Summary emailed to {to} after approval.")
+            continue
+        if isinstance(data, dict) and data.get("status") in ("rejected", "expired"):
+            lines.append(f"Email to {to} was not sent: approval {data['status']}.")
+            continue
+        if decision == "require_approval":
+            lines.append(f"Email to {to} is waiting for human approval.")
+            continue
         if decision:
             verdict = {"deny": "blocked", "require_approval": "held for approval"}.get(
                 decision, decision

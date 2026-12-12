@@ -38,3 +38,12 @@ mint tokens.
   agent a long-lived client secret, which is the thing we want agents not to hold.
 - Entra Agent ID can be added later as an *additional* attestation of agent identity
   without changing `RunClaims`.
+
+## Phase 2 update: kill-switch latency
+The gateway caches the caller context (token claims, run, agent version, human) for
+`INTERLOCK_CALLER_CACHE_SECONDS` (default 2 s) so hot paths do not hit the database on
+every call. That bounds kill-switch latency: a suspended agent, a finished run or a
+removed project member is refused within the cache window
+(`tests/test_effects.py::test_kill_switch_takes_effect_within_the_cache_window`; the
+gate is under 5 s). Durable workers get run tokens per step from the control plane,
+which refuses once the run or agent is stopped (ADR 0006).

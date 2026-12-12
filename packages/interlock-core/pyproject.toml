@@ -5,6 +5,7 @@ description = "Shared models, configuration, tokens and the audit ledger for Int
 requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = [
+    "temporalio>=1.38",
     "sqlalchemy>=2.0.36",
     "psycopg[binary]>=3.2",
     "alembic>=1.14",

@@ -25,7 +25,7 @@ from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from interlock_core import audit
 from interlock_core.db import session_scope
@@ -56,6 +56,7 @@ from interlock_gateway.common import (
     GatewayState,
     authenticate,
     base_context,
+    rate_limited,
     record_audit,
 )
 from interlock_gateway.providers import ALLOWED_BETAS, ProviderError
@@ -64,6 +65,7 @@ log = logging.getLogger("interlock.gateway.model")
 tracer = get_tracer("interlock.gateway")
 
 RUN_BUDGET = "run-budget"
+RATE_LIMIT = "rate-limit"
 MAX_TOKENS_CAP = 32_000
 
 
@@ -88,6 +90,57 @@ def price_usd(
     cache_write = int(usage.get("cache_creation_input_tokens") or 0)
     micro = tokens_in * p_in + tokens_out * p_out + cache_read * p_cache + cache_write * p_in * 1.25
     return (Decimal(str(micro)) / Decimal(1_000_000)).quantize(Decimal("0.000001"))
+
+
+def estimate_usd(
+    prices: dict[str, tuple[float, float, float]],
+    model: str,
+    body: dict[str, Any],
+    max_tokens: int,
+) -> Decimal:
+    """Worst-case cost of a call: every input character a token is too pessimistic, so
+    assume ~3 characters per token for input and the full max_tokens for output."""
+    approx_in = len(json.dumps(body, default=str)) // 3
+    return price_usd(prices, model, {"input_tokens": approx_in, "output_tokens": max_tokens})
+
+
+def reserve(gw: GatewayState, caller: Any, amount: Decimal) -> bool:
+    """Atomically hold ``amount`` against the run's budget. False if it does not fit."""
+    with session_scope(gw.sessions) as s:
+        result = s.execute(
+            update(Run)
+            .where(
+                Run.id == uuid.UUID(caller.claims.run_id),
+                Run.spent_usd + Run.reserved_usd + amount <= Run.budget_usd,
+            )
+            .values(reserved_usd=Run.reserved_usd + amount)
+        )
+        return bool(getattr(result, "rowcount", 0))
+
+
+def settle(
+    gw: GatewayState,
+    caller: Any,
+    reserved: Decimal,
+    cost: Decimal,
+    counts: tuple[int, int] | None,
+) -> Decimal:
+    """Release the reservation and charge the real cost. Returns the run's new spend."""
+    run_id = uuid.UUID(caller.claims.run_id)
+    values: dict[str, Any] = {
+        "reserved_usd": Run.reserved_usd - reserved,
+        "spent_usd": Run.spent_usd + cost,
+    }
+    if counts is not None:
+        values |= {
+            "tokens_in": Run.tokens_in + counts[0],
+            "tokens_out": Run.tokens_out + counts[1],
+            "model_calls": Run.model_calls + 1,
+        }
+    with session_scope(gw.sessions) as s:
+        s.execute(update(Run).where(Run.id == run_id).values(**values))
+        spent = s.execute(select(Run.spent_usd).where(Run.id == run_id)).scalar_one()
+    return Decimal(str(spent))
 
 
 def _agent_token(request: Request) -> str | None:
@@ -146,8 +199,24 @@ async def handle_messages(gw: GatewayState, request: Request) -> JSONResponse:
         if decision.effect is Effect.require_approval:
             # Model calls cannot wait for a human; an approval rule on a model is a denial.
             decision = Decision(Effect.deny, decision.policy_ids, decision.errors)
-        if decision.allowed and caller.spent_usd >= caller.budget_usd:
-            decision = Decision(Effect.deny, (RUN_BUDGET,))
+        reserved = Decimal(0)
+        if decision.allowed and rate_limited(gw, caller):
+            span.set_attribute(INTERLOCK_DECISION, "deny")
+            event_id = record_audit(
+                gw,
+                caller,
+                action="model/call",
+                resource=model,
+                decision=Decision(Effect.deny, (RATE_LIMIT,)),
+                args_sha256=request_hash,
+            )
+            span.set_attribute(INTERLOCK_AUDIT_ID, event_id)
+            return _error(429, "rate_limit_error", f"[Interlock] rate limit (audit {event_id})")
+        if decision.allowed:
+            # Reserve the worst case before calling, so concurrent calls cannot overspend.
+            reserved = estimate_usd(gw.settings.model_prices(), model, body, max_tokens)
+            if not reserve(gw, caller, reserved):
+                decision = Decision(Effect.deny, (RUN_BUDGET,))
         span.set_attribute(INTERLOCK_DECISION, decision.effect.value)
         span.set_attribute(INTERLOCK_POLICY_IDS, list(decision.policy_ids))
 
@@ -176,6 +245,7 @@ async def handle_messages(gw: GatewayState, request: Request) -> JSONResponse:
         try:
             response = await gw.provider.create(body, betas)
         except ProviderError as exc:
+            settle(gw, caller, reserved, Decimal(0), counts=None)
             event_id = record_audit(
                 gw,
                 caller,
@@ -195,18 +265,7 @@ async def handle_messages(gw: GatewayState, request: Request) -> JSONResponse:
             usage.get("cache_read_input_tokens") or 0
         )
         tokens_out = int(usage.get("output_tokens") or 0)
-        with session_scope(gw.sessions) as s:
-            s.execute(
-                update(Run)
-                .where(Run.id == uuid.UUID(caller.claims.run_id))
-                .values(
-                    spent_usd=Run.spent_usd + cost,
-                    tokens_in=Run.tokens_in + tokens_in,
-                    tokens_out=Run.tokens_out + tokens_out,
-                    model_calls=Run.model_calls + 1,
-                )
-            )
-        spent = caller.spent_usd + cost
+        spent = settle(gw, caller, reserved, cost, counts=(tokens_in, tokens_out))
         stop_reason = response.get("stop_reason")
         event_id = record_audit(
             gw,

@@ -1,7 +1,7 @@
 # Compose reads .env from the compose file's directory by default; use the repo-root one.
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml $(if $(wildcard .env),--env-file .env,)
 
-.PHONY: help install lint typecheck test test-pg check up down logs demo demo0 agent token anchor verify-anchors data migrate clean
+.PHONY: help install lint typecheck test test-pg check up down logs demo demo0 demo2 restart-worker console agent token anchor verify-anchors data migrate clean
 
 help:            ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -16,7 +16,7 @@ lint:            ## Ruff lint and format check
 typecheck:       ## mypy (strict) over all packages
 	uv run mypy
 
-test:            ## Unit + end-to-end tests on SQLite
+test:            ## Unit + end-to-end tests on SQLite (Temporal tests need TEMPORAL_CLI_PATH or `temporal` on PATH)
 	uv run pytest -q
 
 test-pg:         ## Same tests on PostgreSQL (set INTERLOCK_TEST_DATABASE_URL)
@@ -27,17 +27,27 @@ check: lint typecheck test  ## Everything CI runs
 up:              ## Build the image once, then start the stack
 	$(COMPOSE) build migrate
 	$(COMPOSE) up -d
-	@echo "Control plane http://localhost:8000/docs  Gateway http://localhost:8080/readyz  Grafana http://localhost:3000"
+	@echo "Console http://localhost:5173  Control plane http://localhost:8000/docs  Temporal UI http://localhost:8233  Grafana http://localhost:3000"
 	@echo "Sign in with: -H 'Authorization: Bearer dev-pm'   (see .env.example for the other dev keys)"
 
 down:            ## Stop the stack (keeps volumes)
 	$(COMPOSE) down
 
 logs:            ## Follow service logs
-	$(COMPOSE) logs -f gateway control-plane tool-documents tool-email tool-sql
+	$(COMPOSE) logs -f gateway control-plane worker tool-documents tool-email tool-sql
 
 demo:            ## Phase 1 demo: the LLM agent, three people, one gateway (stack must be up)
 	uv run python scripts/demo_phase1.py
+
+demo2:           ## Phase 2 demo: durable run, worker killed mid-run, approval, exactly one email
+	INTERLOCK_COMPOSE="$(COMPOSE)" uv run python scripts/demo_phase2.py
+
+restart-worker:  ## Kill the Temporal worker (SIGKILL) and start it again
+	$(COMPOSE) kill -s SIGKILL worker
+	$(COMPOSE) up -d worker
+
+console:         ## Run the console in dev mode on http://localhost:5173 (needs Node 22)
+	cd console && npm install && npm run dev
 
 demo0:           ## Phase 0 demo: scripted naive agent
 	uv run python scripts/demo_phase0.py
@@ -63,5 +73,5 @@ migrate:         ## Apply migrations to INTERLOCK_DATABASE_URL
 	uv run alembic upgrade head
 
 clean:           ## Remove caches and local artefacts
-	rm -rf .pytest_cache .mypy_cache .ruff_cache .outbox
+	rm -rf .pytest_cache .mypy_cache .ruff_cache .outbox console/dist
 	find . -name __pycache__ -type d -prune -exec rm -rf {} +

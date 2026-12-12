@@ -5,6 +5,7 @@ description = "Reference LLM agents that run under Interlock governance"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = [
+    "interlock-core",
     "interlock-sdk",
     "anthropic>=2.20",
     "httpx>=0.28",
@@ -12,8 +13,10 @@ dependencies = [
 
 [project.scripts]
 interlock-agent = "interlock_agents.__main__:main"
+interlock-worker = "interlock_agents.worker:main"
 
 [tool.uv.sources]
+interlock-core = { workspace = true }
 interlock-sdk = { workspace = true }
 
 [build-system]

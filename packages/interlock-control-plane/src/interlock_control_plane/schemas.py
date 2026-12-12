@@ -53,13 +53,20 @@ class RunCreate(BaseModel):
     on_behalf_of: str | None = None
     objective: str
     budget_usd: float = Field(default=1.0, gt=0, le=100)
+    # Durable runs execute on Temporal workers (ADR 0006); no token is returned to the
+    # caller because the worker fetches its own, per step.
+    durable: bool = False
+    model: str | None = Field(default=None, examples=["claude-opus-5-5"])
+    effort: str = Field(default="high", pattern="^(low|medium|high|xhigh|max)$")
+    max_turns: int = Field(default=12, ge=1, le=50)
 
 
 class RunOut(BaseModel):
     run_id: uuid.UUID
     status: str
-    token: str
-    expires_in: int
+    token: str | None = None
+    expires_in: int = 0
+    workflow_id: str | None = None
 
 
 class RunStatusOut(BaseModel):
@@ -76,6 +83,12 @@ class RunStatusOut(BaseModel):
     model_calls: int
     parent_run_id: uuid.UUID | None
     scope_tools: list[str] | None
+    objective: str = ""
+    workflow_id: str | None = None
+    result: dict[str, Any] = Field(default_factory=dict)
+    pending_approvals: list[uuid.UUID] = Field(default_factory=list)
+    created_at: datetime | None = None
+    finished_at: datetime | None = None
 
 
 class RunFinish(BaseModel):
@@ -155,6 +168,11 @@ class ApprovalOut(BaseModel):
     status: str
     approver: str | None
     created_at: datetime
+    # What the agent wants to do, in full, so the approver decides on the real thing.
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    args_sha256: str | None = None
+    expires_at: datetime | None = None
+    agent: str = ""
 
 
 class ApprovalDecide(BaseModel):
@@ -180,3 +198,22 @@ class VerifyOut(BaseModel):
     checked: int
     first_bad_seq: int | None = None
     reason: str | None = None
+
+
+class InternalToken(BaseModel):
+    token: str
+    expires_in: int
+
+
+class InternalStatus(BaseModel):
+    status: str = Field(pattern="^(running|waiting_approval)$")
+
+
+class InternalComplete(BaseModel):
+    status: str = Field(pattern="^(succeeded|failed|cancelled)$")
+    result: dict[str, Any] = Field(default_factory=dict)
+
+
+class InternalApproval(BaseModel):
+    id: uuid.UUID
+    status: str

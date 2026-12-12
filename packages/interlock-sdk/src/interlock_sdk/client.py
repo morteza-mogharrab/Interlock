@@ -51,6 +51,7 @@ class ToolResult:
     is_error: bool
     trust: str = "untrusted"
     meta: dict[str, Any] = field(default_factory=dict)
+    replayed: bool = False
 
 
 class InterlockClient:
@@ -129,11 +130,30 @@ class InterlockClient:
             for t in result.tools
         ]
 
-    async def call_tool(self, server: str, tool: str, arguments: dict[str, Any]) -> ToolResult:
+    async def call_tool(
+        self,
+        server: str,
+        tool: str,
+        arguments: dict[str, Any],
+        *,
+        idempotency_key: str | None = None,
+        approval_id: str | None = None,
+    ) -> ToolResult:
+        """Call a tool through the gateway.
+
+        ``idempotency_key``: retries with the same key never repeat the side effect; the
+        gateway returns the recorded result (``ToolResult.replayed``).
+        ``approval_id``: execute an action a human approved; it must match exactly.
+        """
         client = await self._client(server)
-        result = await client.call_tool(tool, arguments)
+        meta: dict[str, Any] = {}
+        if idempotency_key:
+            meta["io.interlock/idempotency_key"] = idempotency_key
+        if approval_id:
+            meta["io.interlock/approval_id"] = approval_id
+        result = await client.call_tool(tool, arguments, meta=meta or None)  # type: ignore[arg-type]
         structured = result.structured_content
-        meta = dict(result.meta or {})
+        result_meta = dict(result.meta or {})
         text = "\n".join(getattr(c, "text", "") for c in result.content)
         full = f"{server}/{tool}"
         decision = (structured or {}).get("interlock_decision")
@@ -151,6 +171,7 @@ class InterlockClient:
             text=text,
             structured=structured,
             is_error=bool(result.is_error),
-            trust=str(meta.get("io.interlock/trust", "untrusted")),
-            meta=meta,
+            trust=str(result_meta.get("io.interlock/trust", "untrusted")),
+            meta=result_meta,
+            replayed=bool(result_meta.get("io.interlock/replayed", False)),
         )

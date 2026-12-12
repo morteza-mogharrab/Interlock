@@ -37,7 +37,7 @@ from interlock_core.config import Settings, get_settings
 from interlock_core.db import make_engine, make_session_factory, session_scope
 from interlock_core.keys import JwksVerifierKeys
 from interlock_core.manifest import MCP_PROTOCOL_VERSION, protocol_meta, tool_manifest_sha256
-from interlock_core.models import Approval, Tool, ToolServer
+from interlock_core.models import Tool, ToolServer
 from interlock_core.policy import Decision, Effect, PolicyEngine, ToolFacts
 from interlock_core.telemetry import (
     GEN_AI_AGENT_ID,
@@ -54,7 +54,7 @@ from interlock_core.telemetry import (
     setup_tracing,
 )
 from interlock_core.tokens import KeyResolver
-from interlock_gateway import model_gateway
+from interlock_gateway import effects, model_gateway
 from interlock_gateway.common import (
     AuthFailure,
     GatewayState,
@@ -63,6 +63,7 @@ from interlock_gateway.common import (
     base_context,
     bearer_token,
     http_error,
+    rate_limited,
     record_audit,
 )
 from interlock_gateway.providers import ModelProvider, make_provider
@@ -95,6 +96,7 @@ TOOL_NOT_REGISTERED = "tool-not-registered"
 TOOL_NOT_OFFERED = "tool-not-offered-by-server"
 TOOL_MANIFEST_UNAPPROVED = "tool-manifest-unapproved"
 TOOL_MANIFEST_PINNED = "tool-manifest-pinned"
+RATE_LIMIT = "rate-limit"
 
 
 def create_app(
@@ -410,6 +412,11 @@ async def _tools_call(
     facts = record.facts if record else ToolFacts(name=full_name)
     context = base_context(caller) | PolicyEngine.derive_context(facts, arguments)
     args_hash = audit.sha256_json(arguments)
+    raw_meta = params.get("_meta")
+    meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+    idem_key = meta.get(effects.IDEMPOTENCY_META_KEY)
+    idem_key = str(idem_key)[:200] if isinstance(idem_key, str | int) and idem_key != "" else None
+    grant = meta.get(effects.APPROVAL_META_KEY)
 
     with tracer.start_as_current_span(f"execute_tool {full_name}") as span:
         span.set_attribute(GEN_AI_OPERATION_NAME, "execute_tool")
@@ -420,6 +427,29 @@ async def _tools_call(
         span.set_attribute(INTERLOCK_ON_BEHALF_OF, caller.claims.on_behalf_of)
         span.set_attribute(INTERLOCK_PROJECT, caller.claims.project)
 
+        # A retry of a call that already happened gets the recorded result, nothing else.
+        idem = effects.idem_begin(gw, caller, idem_key, full_name, args_hash) if idem_key else None
+        if idem is not None and idem.kind == "replay" and idem.response is not None:
+            replay = dict(idem.response)
+            result = replay.get("result")
+            if isinstance(result, dict) and isinstance(result.get("_meta"), dict):
+                result["_meta"][effects.REPLAY_META_KEY] = True
+            replay["id"] = req_id
+            event_id = record_audit(
+                gw,
+                caller,
+                action="tools/call",
+                resource=full_name,
+                decision=Decision(Effect.allow, ("idempotent-replay",)),
+                args_sha256=args_hash,
+                detail={"replayed": True, "idempotency_key": idem_key},
+            )
+            span.set_attribute(INTERLOCK_DECISION, "allow")
+            span.set_attribute(INTERLOCK_POLICY_IDS, ["idempotent-replay"])
+            span.set_attribute(INTERLOCK_AUDIT_ID, event_id)
+            return replay
+
+        approval_detail: dict[str, Any] = {}
         observed = None
         if record is not None and record.enabled:
             observed = (await _manifest(gw, server, upstream, caller)).get(tool_name)
@@ -427,9 +457,26 @@ async def _tools_call(
         refused = _supply_chain_denial(gw, record, observed)
         if refused:
             decision = Decision(Effect.deny, (refused,))
+        elif rate_limited(gw, caller):
+            decision = Decision(Effect.deny, (RATE_LIMIT,))
+        elif idem is not None and idem.kind in ("conflict", "in_flight"):
+            decision = Decision(
+                Effect.deny,
+                ("idempotency-key-reused" if idem.kind == "conflict" else "idempotency-in-flight",),
+            )
         else:
             engine = gw.policies.engine_for(caller.claims.tenant)
             decision = engine.decide_tool(caller.agent, caller.user, "invoke_tool", facts, context)
+            if decision.effect is Effect.require_approval and grant:
+                ok, why, approver = effects.consume_grant(
+                    gw, caller, str(grant), full_name, args_hash, idem_key
+                )
+                approval_detail = {"approval_id": str(grant), "grant": why, "approver": approver}
+                decision = (
+                    Decision(Effect.allow, (*decision.policy_ids, "approval-granted"))
+                    if ok
+                    else Decision(Effect.deny, ("approval-invalid",))
+                )
         span.set_attribute(INTERLOCK_DECISION, decision.effect.value)
         span.set_attribute(INTERLOCK_POLICY_IDS, list(decision.policy_ids))
 
@@ -441,9 +488,11 @@ async def _tools_call(
                 resource=full_name,
                 decision=decision,
                 args_sha256=args_hash,
-                detail={"context": context, "errors": list(decision.errors)},
+                detail={"context": context, "errors": list(decision.errors), **approval_detail},
             )
             span.set_attribute(INTERLOCK_AUDIT_ID, event_id)
+            if idem is not None and idem.kind == "new" and idem.record_id is not None:
+                effects.idem_abandon(gw, idem.record_id)
             return _refusal(
                 req_id,
                 full_name,
@@ -453,7 +502,11 @@ async def _tools_call(
             )
 
         if decision.effect is Effect.require_approval:
-            approval_id = _create_approval(gw, caller, full_name, arguments, decision)
+            if idem is not None and idem.kind == "new" and idem.record_id is not None:
+                effects.idem_abandon(gw, idem.record_id)
+            approval_id = effects.find_or_create_approval(
+                gw, caller, full_name, arguments, args_hash, ", ".join(decision.policy_ids)
+            )
             event_id = record_audit(
                 gw,
                 caller,
@@ -477,11 +530,16 @@ async def _tools_call(
         response = await _forward(gw, upstream, request, body)
         result = response.get("result")
         if isinstance(result, dict):
-            meta = result.setdefault("_meta", {})
-            if isinstance(meta, dict):
-                meta[TRUST_META_KEY] = "untrusted"
-                meta[SOURCE_META_KEY] = full_name
-                meta[DECISION_META_KEY] = "allow"
+            result_meta = result.setdefault("_meta", {})
+            if isinstance(result_meta, dict):
+                result_meta[TRUST_META_KEY] = "untrusted"
+                result_meta[SOURCE_META_KEY] = full_name
+                result_meta[DECISION_META_KEY] = "allow"
+        if idem is not None and idem.record_id is not None:
+            if response.get("error") is None:
+                effects.idem_finish(gw, idem.record_id, response)
+            else:
+                effects.idem_abandon(gw, idem.record_id)  # a failed call may be retried
         event_id = record_audit(
             gw,
             caller,
@@ -492,7 +550,12 @@ async def _tools_call(
             result_sha256=audit.sha256_json(
                 result if result is not None else response.get("error")
             ),
-            detail={"context": context, "upstream_error": response.get("error") is not None},
+            detail={
+                "context": context,
+                "upstream_error": response.get("error") is not None,
+                **({"idempotency_key": idem_key} if idem_key else {}),
+                **approval_detail,
+            },
         )
         span.set_attribute(INTERLOCK_AUDIT_ID, event_id)
         return response
@@ -568,23 +631,3 @@ def _last_sse_message(stream: str, req_id: Any) -> dict[str, Any]:
             if isinstance(msg, dict) and msg.get("id") == req_id:
                 found = msg
     return found or _rpc_error(req_id, -32000, "no response in event stream")
-
-
-def _create_approval(
-    gw: GatewayState,
-    caller: CallerContext,
-    tool: str,
-    arguments: dict[str, Any],
-    decision: Decision,
-) -> str:
-    with session_scope(gw.sessions) as s:
-        approval = Approval(
-            id=uuid.uuid4(),
-            run_id=uuid.UUID(caller.claims.run_id),
-            action=tool,
-            request={"arguments": arguments},
-            reason=", ".join(decision.policy_ids),
-        )
-        s.add(approval)
-        s.flush()
-        return str(approval.id)

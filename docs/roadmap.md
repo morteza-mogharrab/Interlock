@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | 0 Design and skeleton | Dec 15, 2026 to Jan 10, 2027 | Stack starts with one command; ADRs and threat model committed; gateway spike denies by policy. **Done** |
 | **1 Governed kernel** | Jan 11 to Mar 7, 2027 | Automated proof the agent cannot call an unlisted tool, read another project, or send email; every call in trace and ledger (v0.1). **Done**, see [Phase 1 report](phase-1-report.md) |
-| 2 Durable tasks and approval | Mar 8 to May 2, 2027 | Worker killed mid-run completes without duplicate side effects; approval survives restart; kill switch < 5 s (v0.3) |
+| **2 Durable tasks and approval** | Mar 8 to May 2, 2027 | Worker killed mid-run completes without duplicate side effects; approval survives restart; kill switch < 5 s (v0.3). **Done**, see [Phase 2 report](phase-2-report.md) |
 | 3 Memory, context, multi-agent | May 3 to Jun 27, 2027 | Project Aurora status assessment end to end; public alpha and demo video |
 | 4 Hardening and evaluation | Jun 28 to Aug 22, 2027 | Red-team suite (ASI01 to ASI10) blocked or escalated; evals in CI (v0.9) |
 | 5 Launch and first workloads | Aug 23 to Oct 3, 2027 | Deployed to AWS from docs in under an hour; two unrelated workloads run unchanged (v1.0) |
@@ -22,9 +22,17 @@
 
 Deviations from the original plan, with reasons, are in the [Phase 1 report](phase-1-report.md).
 
-## Phase 2 backlog (next)
-- [ ] Temporal workers: runs and tasks survive worker death without duplicate side effects
-- [ ] Approval inbox: approved actions resume from where the run paused; expiry; reminders
-- [ ] Budget reservations against `max_tokens`; gateway rate limits per agent and per run
-- [ ] Kill switch propagates in under 5 seconds with cached registry lookups
-- [ ] Console skeleton (React + OIDC): runs, approvals, audit viewer
+## Phase 2 (done)
+- [x] Temporal workers: runs survive worker death without duplicate side effects (ADR 0006, ADR 0015)
+- [x] Approval inbox: approved actions resume where the run paused; argument-bound, single-use, expiring grants (ADR 0004)
+- [x] Budget reservations against `max_tokens`; gateway rate limits per agent and per run (ADR 0012)
+- [x] Kill switch under 5 seconds with cached caller lookups; it also cancels durable workflows (ADR 0005)
+- [x] Console (React + OIDC PKCE): runs, run detail, approvals, audit, agents, policies
+
+## Phase 3 backlog (next)
+- [ ] Context broker: retrieval with citations, scoped memory with quarantine (ADR 0011), pgvector
+- [ ] Multi-agent: coordinator and specialists as child workflows; A2A between runtimes
+- [ ] Project Aurora status assessment end to end, with the cost, schedule and document agents
+- [ ] Approval reminders and escalation chains; delegation-of-authority thresholds in Cedar
+- [ ] Policy editor with a simulator in the console
+- [ ] Public alpha and a demo video
