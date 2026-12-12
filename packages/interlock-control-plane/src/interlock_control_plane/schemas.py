@@ -87,6 +87,7 @@ class RunStatusOut(BaseModel):
     workflow_id: str | None = None
     result: dict[str, Any] = Field(default_factory=dict)
     pending_approvals: list[uuid.UUID] = Field(default_factory=list)
+    children: list[uuid.UUID] = Field(default_factory=list)
     created_at: datetime | None = None
     finished_at: datetime | None = None
 
@@ -173,6 +174,12 @@ class ApprovalOut(BaseModel):
     args_sha256: str | None = None
     expires_at: datetime | None = None
     agent: str = ""
+    # Delegation of authority (ADR 0016)
+    approver_role: str = "approver"
+    escalate_to: str = "admin"
+    escalated: bool = False
+    reminders: int = 0
+    can_decide: bool = False
 
 
 class ApprovalDecide(BaseModel):
@@ -217,3 +224,74 @@ class InternalComplete(BaseModel):
 class InternalApproval(BaseModel):
     id: uuid.UUID
     status: str
+
+
+class InternalDelegate(BaseModel):
+    agent: str
+    scope: list[str] = Field(default_factory=list)
+    objective: str
+    budget_usd: float | None = Field(default=None, gt=0)
+
+
+class InternalDelegated(BaseModel):
+    run_id: uuid.UUID
+    workflow_id: str
+    scope_tools: list[str]
+    budget_usd: float
+
+
+class InternalFollowUp(BaseModel):
+    step: str = Field(pattern="^(remind|escalate)$")
+
+
+class MemoryOut(BaseModel):
+    id: uuid.UUID
+    scope: str
+    scope_key: str
+    project: str
+    content: str
+    source_ref: str
+    source_run_id: uuid.UUID | None
+    author: str
+    state: str
+    flags: list[str]
+    reviewed_by: str | None
+    reviewed_at: datetime | None
+    created_at: datetime
+
+
+class MemoryReview(BaseModel):
+    confirm: bool
+
+
+class MemoryCreate(BaseModel):
+    project: str
+    content: str = Field(min_length=1, max_length=2000)
+    source_ref: str = Field(default="", max_length=500)
+
+
+class SimulateRequest(BaseModel):
+    """Evaluate one tool call under the current policies and under proposed changes."""
+
+    changes: dict[str, PolicyIn] = Field(
+        default_factory=dict, description="policy name -> new text (empty text retires it)"
+    )
+    agent_slug: str
+    user_email: str
+    project: str
+    tool: str = Field(examples=["changes/submit_change_order"])
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    delegated: bool = False
+
+
+class SimulatedDecision(BaseModel):
+    decision: str
+    policy_ids: list[str]
+    approver_role: str | None = None
+
+
+class SimulateOut(BaseModel):
+    context: dict[str, Any]
+    current: SimulatedDecision
+    proposed: SimulatedDecision
+    changed: bool

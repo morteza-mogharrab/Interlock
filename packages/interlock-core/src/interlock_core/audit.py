@@ -3,7 +3,8 @@
 Each row stores ``hash = sha256(prev_hash || canonical_json(row))``. Changing, deleting or
 reordering any row breaks every hash after it, which ``verify_chain`` detects. Rows are
 written inside a transaction-scoped advisory lock on PostgreSQL so concurrent gateway
-workers cannot fork the chain. See ADR 0007.
+workers cannot fork the chain; on SQLite (dev and tests) the transaction takes the
+database write lock before reading the chain head. See ADR 0007.
 """
 
 from __future__ import annotations
@@ -89,8 +90,14 @@ class AuditRecord:
 
 def append(session: Session, record: AuditRecord) -> AuditEvent:
     """Append one event to the chain. The caller commits the session."""
-    if session.get_bind().dialect.name == "postgresql":
+    dialect = session.get_bind().dialect.name
+    if dialect == "postgresql":
         session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _ADVISORY_LOCK_KEY})
+    elif dialect == "sqlite":
+        # A zero-row INSERT opens a write transaction (SQLite's RESERVED lock) without
+        # changing anything, so two writers cannot both read the same chain head. Parallel
+        # specialist runs (Phase 3) made this race visible in tests.
+        session.execute(text("INSERT INTO audit_event SELECT * FROM audit_event WHERE 1 = 0"))
     last = session.execute(
         select(AuditEvent.hash).order_by(AuditEvent.seq.desc()).limit(1)
     ).scalar_one_or_none()

@@ -126,6 +126,21 @@
           "temporary": false
         }
       ]
+    },
+    {
+      "username": "director",
+      "email": "director@aurora-energy.example",
+      "firstName": "Morgan",
+      "lastName": "Reyes",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-password",
+          "temporary": false
+        }
+      ]
     }
   ]
 }

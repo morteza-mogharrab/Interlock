@@ -1,4 +1,4 @@
-// Interlock Cedar schema (Phase 1).
+// Interlock Cedar schema (Phase 3).
 // Validated against every policy at gateway start-up, on every policy change, and in CI.
 namespace Interlock {
   type RequestContext = {
@@ -10,11 +10,12 @@ namespace Interlock {
     target_project?: String,   // derived from a tool's `project` argument
     recipient_domain?: String, // derived by the gateway from tool arguments (email tools)
     amount_usd?: Long,         // derived by the gateway from tool arguments (commitment tools)
+    amount_cad?: Long,         // derived from change-order amounts (delegation of authority)
   };
 
   entity User = {
     email: String,
-    roles: Set<String>,        // admin | operator | approver | viewer
+    roles: Set<String>,        // admin | operator | approver | project_director | viewer
     projects: Set<String>,     // project codes the human may work on
     disciplines: Set<String>,  // e.g. project_controls, engineering
     active: Bool,

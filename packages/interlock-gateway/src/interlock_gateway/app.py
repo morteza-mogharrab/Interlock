@@ -54,7 +54,7 @@ from interlock_core.telemetry import (
     setup_tracing,
 )
 from interlock_core.tokens import KeyResolver
-from interlock_gateway import effects, model_gateway
+from interlock_gateway import context_broker, effects, model_gateway
 from interlock_gateway.common import (
     AuthFailure,
     GatewayState,
@@ -140,7 +140,7 @@ def create_app(
             if own_client:
                 await client.aclose()
 
-    app = FastAPI(title="Interlock gateway", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Interlock gateway", version="0.4.0", lifespan=lifespan)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
@@ -504,8 +504,11 @@ async def _tools_call(
         if decision.effect is Effect.require_approval:
             if idem is not None and idem.kind == "new" and idem.record_id is not None:
                 effects.idem_abandon(gw, idem.record_id)
+            routing = gw.policies.engine_for(caller.claims.tenant).approval_routing(
+                decision.policy_ids
+            )
             approval_id = effects.find_or_create_approval(
-                gw, caller, full_name, arguments, args_hash, ", ".join(decision.policy_ids)
+                gw, caller, full_name, arguments, args_hash, ", ".join(decision.policy_ids), routing
             )
             event_id = record_audit(
                 gw,
@@ -514,7 +517,7 @@ async def _tools_call(
                 resource=full_name,
                 decision=decision,
                 args_sha256=args_hash,
-                detail={"context": context, "approval_id": approval_id},
+                detail={"context": context, "approval_id": approval_id, **routing},
             )
             span.set_attribute(INTERLOCK_AUDIT_ID, event_id)
             return _refusal(
@@ -527,7 +530,7 @@ async def _tools_call(
                 approval_id=approval_id,
             )
 
-        response = await _forward(gw, upstream, request, body)
+        response = await _forward(gw, upstream, request, body, caller)
         result = response.get("result")
         if isinstance(result, dict):
             result_meta = result.setdefault("_meta", {})
@@ -593,17 +596,30 @@ def _refusal(
 
 
 async def _forward(
-    gw: GatewayState, upstream: str, request: Request, body: dict[str, Any]
+    gw: GatewayState,
+    upstream: str,
+    request: Request,
+    body: dict[str, Any],
+    caller: CallerContext | None = None,
 ) -> dict[str, Any]:
     headers = {k: v for k in FORWARD_HEADERS if (v := request.headers.get(k)) is not None}
     headers.setdefault("content-type", "application/json")
     headers["accept"] = "application/json, text/event-stream"
-    return await _post_upstream(gw, upstream, body, headers)
+    return await _post_upstream(gw, upstream, body, headers, caller)
 
 
 async def _post_upstream(
-    gw: GatewayState, upstream: str, body: dict[str, Any], headers: dict[str, str]
+    gw: GatewayState,
+    upstream: str,
+    body: dict[str, Any],
+    headers: dict[str, str],
+    caller: CallerContext | None = None,
 ) -> dict[str, Any]:
+    if upstream.startswith("internal://"):
+        # Built-in servers (the context broker) run in-process, after the same checks.
+        if upstream == context_broker.URL:
+            return await context_broker.dispatch(gw, body, caller)
+        return _rpc_error(body.get("id"), -32000, "unknown internal server")
     try:
         resp = await gw.http.post(upstream, json=body, headers=headers)
     except httpx.HTTPError as exc:

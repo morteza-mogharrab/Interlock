@@ -31,7 +31,15 @@ export type Run = {
   tokens_in: number;
   tokens_out: number;
   workflow_id: string | null;
-  result: { text?: string; stop_reason?: string; tool_calls?: { name: string; status: string }[] };
+  parent_run_id: string | null;
+  scope_tools: string[] | null;
+  children: string[];
+  result: {
+    text?: string;
+    stop_reason?: string;
+    tool_calls?: { name: string; status: string }[];
+    specialists?: { agent: string; run_id: string; status: string; text?: string }[];
+  };
   pending_approvals: string[];
   created_at: string | null;
   finished_at: string | null;
@@ -50,6 +58,40 @@ export type Approval = {
   args_sha256: string | null;
   created_at: string;
   expires_at: string | null;
+  approver_role: string;
+  escalate_to: string;
+  escalated: boolean;
+  reminders: number;
+  can_decide: boolean;
+};
+export type Memory = {
+  id: string;
+  scope: string;
+  project: string;
+  content: string;
+  source_ref: string;
+  source_run_id: string | null;
+  author: string;
+  state: string;
+  flags: string[];
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string | null;
+};
+export type SimDecision = { decision: string; policy_ids: string[]; approver_role: string | null };
+export type Simulation = {
+  context: Record<string, unknown>;
+  current: SimDecision;
+  proposed: SimDecision;
+  changed: boolean;
+};
+export type SimRequest = {
+  agent_slug: string;
+  user_email: string;
+  project: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+  changes: Record<string, { kind: string; cedar: string }>;
 };
 export type AuditEvent = {
   seq: number;
@@ -106,6 +148,14 @@ export function api(token: string) {
       call<AuditEvent[]>("GET", `/v1/audit?limit=200${runId ? `&run_id=${runId}` : ""}`),
     verify: () => call<Verify>("GET", "/v1/audit/verify"),
     policies: () => call<Policy[]>("GET", "/v1/policies"),
+    putPolicy: (name: string, kind: string, cedar: string) =>
+      call<Policy>("PUT", `/v1/policies/${name}`, { kind, cedar }),
+    simulate: (body: SimRequest) => call<Simulation>("POST", "/v1/policies/simulate", body),
+    memories: (state = "quarantined") => call<Memory[]>("GET", `/v1/memories?state=${state}`),
+    reviewMemory: (id: string, confirm: boolean) =>
+      call<Memory>("POST", `/v1/memories/${id}/review`, { confirm }),
+    addMemory: (project: string, content: string, source_ref: string) =>
+      call<Memory>("POST", "/v1/memories", { project, content, source_ref }),
   };
 }
 

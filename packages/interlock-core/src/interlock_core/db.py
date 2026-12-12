@@ -12,7 +12,9 @@ from sqlalchemy.orm import Session, sessionmaker
 def make_engine(url: str) -> Engine:
     kwargs: dict[str, object] = {"pool_pre_ping": True}
     if url.startswith("sqlite"):
-        kwargs["connect_args"] = {"check_same_thread": False}
+        # Writers wait for each other (audit appends take the write lock) instead of
+        # failing after the default 5 s.
+        kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
     return create_engine(url, **kwargs)
 
 

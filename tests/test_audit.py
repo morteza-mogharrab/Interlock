@@ -65,3 +65,39 @@ def test_hash_is_stable_across_reload(sessions) -> None:
     with session_scope(sessions) as s:
         again = s.execute(select(AuditEvent)).scalar_one()
         assert audit.compute_hash(again.prev_hash, again) == h
+
+
+def test_concurrent_appends_never_fork_the_chain(sessions) -> None:
+    """Parallel writers (e.g. specialist runs) each read the chain head under a lock."""
+    import threading
+
+    from interlock_core.db import session_scope as scope
+
+    errors: list[BaseException] = []
+
+    def write(n: int) -> None:
+        try:
+            for i in range(10):
+                with scope(sessions) as s:
+                    audit.append(
+                        s,
+                        audit.AuditRecord(
+                            tenant="aurora-energy",
+                            agent=f"agent-{n}",
+                            action="test/concurrent",
+                            resource=f"r{i}",
+                            decision="allow",
+                        ),
+                    )
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=write, args=(n,)) for n in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    with session_scope(sessions) as s:
+        result = audit.verify_chain(s)
+    assert result.ok, result

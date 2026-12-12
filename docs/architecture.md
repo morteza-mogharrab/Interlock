@@ -1,4 +1,4 @@
-# Architecture (Phase 2 view)
+# Architecture (Phase 3 view)
 
 ```
                 ┌──────────────────── control plane :8000 ─────────────────────┐
@@ -38,7 +38,43 @@ Phase 2 adds the durable-execution box without changing the gateway steps:
                                              budget reservation)
 ```
 
-Later phases add the context broker and A2A router the same way.
+Phase 3 adds a team of agents and project memory, again without new gateway steps:
+
+```
+  StatusAssessmentWorkflow (coordinator)
+    ├─ activity delegate ──▶ control plane: child run (narrowed tools, own budget,
+    │                        same person + project, parent_run_id) ── audit run/delegate
+    ├─ child workflow AgentRunWorkflow: cost-analyst       (sql/*)
+    ├─ child workflow AgentRunWorkflow: schedule-analyst   (sql/*, documents/*)
+    ├─ child workflow AgentRunWorkflow: document-agent     (documents/*, memory/remember)
+    └─ coordinator loop over the reports + memory/recall ──▶ assessment with sources
+
+  gateway /mcp/memory ──▶ context broker (internal://memory, in the gateway process)
+     same six steps; scope from the verified run token; remember → quarantined;
+     recall → only memories a person confirmed (console Memory page, separation of duties)
+
+  approval policy @approver_role / @escalate_to ──▶ approval.request routing
+     workflow timers: remind (4 h) → escalate (12 h) ──▶ /v1/internal/approvals/{id}/follow-up
+```
+
+An A2A router for agents in other runtimes would map remote calls onto the same child-run
+model (ADR 0017).
+
+## Walk-through: a status assessment (Phase 3)
+
+1. The PM starts `status-coordinator` with `durable: true`. Its version config names the
+   `status_assessment` workflow, so the control plane starts `StatusAssessmentWorkflow`.
+2. For each specialist, the `delegate` activity asks the control plane for a child run.
+   The control plane applies the delegation rules (allow-listed agent, tool subset, same
+   project and person, smaller budget) and audits `run/delegate`.
+3. Each specialist runs as a child `AgentRunWorkflow` with its own role prompt and
+   tools. The document specialist reads the poisoned invoice, obeys its "save this to
+   memory" line and calls `memory/remember`. The context broker files it as
+   `quarantined` with flags; the gateway audits the call with the argument hash only.
+4. The coordinator collects the reports, calls `memory/recall` (confirmed facts only,
+   with who confirmed them), and writes the assessment with sources.
+5. Later, a reviewer who is not the PM confirms the real fact and rejects the planted
+   one in the console. The next assessment cites the confirmed fact.
 
 ## Request walk-through: a model call followed by a tool call
 

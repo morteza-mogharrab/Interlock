@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     # Used only by the seed command to populate the tool registry: "name=url,...".
     seed_tool_servers: str = (
         "documents=http://localhost:9101/mcp,email=http://localhost:9102/mcp,"
-        "sql=http://localhost:9103/mcp"
+        "sql=http://localhost:9103/mcp,changes=http://localhost:9104/mcp"
     )
 
     # --- Model gateway (ADR 0012) ------------------------------------------------------
@@ -71,6 +71,12 @@ class Settings(BaseSettings):
     approval_ttl_seconds: int = 86_400
     # How long a tool step may run before Temporal retries it on another worker.
     durable_tool_timeout_seconds: int = 60
+    # Approval follow-up (ADR 0016): remind the approvers, then escalate.
+    approval_remind_seconds: int = 4 * 3600
+    approval_escalate_seconds: int = 12 * 3600
+    # Context broker (ADR 0011): how many memories a recall returns.
+    memory_recall_limit: int = 5
+    company_domain: str = "aurora-energy.example"
     # 32-byte key (hex) to encrypt workflow payloads (prompts, tool results) in Temporal's
     # history with AES-GCM. Empty stores them in clear text: dev only.
     temporal_payload_key: str = ""

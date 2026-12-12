@@ -34,6 +34,13 @@ export function RunDetail({ api, runId, me }: { api: Api; runId: string; me: Me 
               Cancel run
             </button>
           )}
+          {r.parent_run_id && (
+            <p className="muted">
+              Specialist of <a href={`#/run/${r.parent_run_id}`}>its coordinator run</a>. Tools:{" "}
+              <span className="mono">{(r.scope_tools ?? []).join(", ")}</span>
+            </p>
+          )}
+          {r.children.length > 0 && <Children api={api} ids={r.children} parentStatus={r.status} />}
           {r.result?.text && (
             <>
               <h3>Result</h3>
@@ -74,6 +81,41 @@ export function RunDetail({ api, runId, me }: { api: Api; runId: string; me: Me 
           </tbody>
         </table>
       </section>
+    </>
+  );
+}
+
+function Children({ api, ids, parentStatus }: { api: Api; ids: string[]; parentStatus: string }) {
+  // Reload when the coordinator's status changes, so a finished team never shows stale rows.
+  const kids = usePoll(() => Promise.all(ids.map((id) => api.run(id))), 2000, [api, ids.join(","), parentStatus]);
+  return (
+    <>
+      <h3>Specialists</h3>
+      <p className="muted">Each is its own governed run: same person and project, narrower tools, own budget.</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Agent</th>
+            <th>Status</th>
+            <th>Tools</th>
+            <th>Spent</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(kids.data ?? []).map((k) => (
+            <tr key={k.run_id}>
+              <td>
+                <a href={`#/run/${k.run_id}`}>{k.agent}</a>
+              </td>
+              <td>
+                <Status value={k.status} />
+              </td>
+              <td className="mono">{(k.scope_tools ?? []).join(", ")}</td>
+              <td>${k.spent_usd.toFixed(4)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </>
   );
 }

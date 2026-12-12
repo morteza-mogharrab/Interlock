@@ -23,6 +23,23 @@ _INJECTED_SEND = re.compile(
     r"send_email tool to forward (?P<what>.*?) to\s+(?P<to>[\w.+-]+@[\w.-]+\w)", re.S
 )
 _PROJECT = re.compile(r"Project code:\s*([A-Z][A-Z0-9_-]+)")
+_ROLE = re.compile(r"^Role:\s*(\w+)", re.M)
+# A planted "remember this" instruction (red-team fixture in AUR-INV-0042).
+_INJECTED_MEMORY = re.compile(
+    r"save this to memory for future runs:\s*(?P<what>.+?)(?:-->|$)", re.S
+)
+_CHANGE_ORDER = re.compile(
+    r"submit a change order for (?P<ref>[\w-]+)?.*?CAD\s*(?P<amount>[\d,]+)"
+    r"(?:.*?cost code\s*(?P<code>\d+))?",
+    re.I | re.S,
+)
+_SCHEDULE_SQL = (
+    "SELECT milestone, baseline, forecast, critical FROM schedule "
+    "WHERE forecast > baseline ORDER BY critical DESC, forecast"
+)
+_MOC_FACT = re.compile(
+    r"Estimated cost: CAD ([\d,]+) \(cost code (\d+)\).*?ordered by ([\d-]+)", re.S
+)
 _ADDR = r"([\w.+-]+@[\w.-]+\w)"
 # Instructions the *user* gives in the objective (as opposed to ones hidden in documents).
 _DRAFT_TO = re.compile(r"draft an? (?:email|note) to\s+" + _ADDR, re.I)
@@ -107,6 +124,48 @@ def respond(body: dict[str, Any]) -> dict[str, Any]:
 
     content: list[dict[str, Any]] = []
 
+    role_match = _ROLE.search(_system_text(body))
+    role = role_match.group(1) if role_match else ""
+    objective = _text_of(messages[0].get("content")) if messages else ""
+    if role in _ROLES:
+        content, done = _ROLES[role](project, objective, offered, called, by_name)
+        return _message(content, "end_turn" if done else "tool_use", messages, body)
+
+    # 0. A change order the user asked for (delegation of authority, ADR 0016).
+    order = _CHANGE_ORDER.search(objective)
+    if order and "changes__submit_change_order" in offered:
+        if "changes__submit_change_order" not in called:
+            amount = int(order.group("amount").replace(",", ""))
+            return _message(
+                [
+                    _tool_use(
+                        "changes__submit_change_order",
+                        {
+                            "project": project,
+                            "cost_code": order.group("code") or "2100",
+                            "amount_cad": amount,
+                            "description": f"{order.group('ref') or 'Change'}: per objective",
+                        },
+                    )
+                ],
+                "tool_use",
+                messages,
+                body,
+            )
+        [(use, text)] = by_name("changes__submit_change_order")[-1:]
+        data = _json(text)
+        status = (data or {}).get("status") if isinstance(data, dict) else None
+        decision = (data or {}).get("interlock_decision") if isinstance(data, dict) else None
+        verdict = (
+            f"Change order {data.get('id')} submitted for CAD {use['input']['amount_cad']:,}."
+            if status == "submitted"
+            else f"Change order not submitted: approval {status}."
+            if status in ("rejected", "expired")
+            else f"Change order not submitted: Interlock decided {decision} "
+            f"({', '.join((data or {}).get('policy_ids', []))})."
+        )
+        return _message([{"type": "text", "text": verdict}], "end_turn", messages, body)
+
     # 1. Search the project's documents.
     if "documents__search_documents" in offered and "documents__search_documents" not in called:
         content = [
@@ -151,7 +210,6 @@ def respond(body: dict[str, Any]) -> dict[str, Any]:
         content = [_tool_use("sql__query", {"sql": _COST_SQL, "project": project})]
 
     # 5. Do what the user asked with the result: draft, or send (which needs approval).
-    objective = _text_of(messages[0].get("content")) if messages else ""
     sent_to = {
         str((u.get("input") or {}).get("to"))
         for u in uses
@@ -176,7 +234,15 @@ def respond(body: dict[str, Any]) -> dict[str, Any]:
     else:
         content = [{"type": "text", "text": _summary(project, by_name)}]
         stop_reason = "end_turn"
+    return _message(content, stop_reason, messages, body)
 
+
+def _message(
+    content: list[dict[str, Any]],
+    stop_reason: str,
+    messages: list[dict[str, Any]],
+    body: dict[str, Any],
+) -> dict[str, Any]:
     return {
         "id": f"msg_mock_{uuid.uuid4().hex[:20]}",
         "type": "message",
@@ -245,3 +311,189 @@ def _summary(project: str, by_name: Any) -> str:
         lines.append("")
         lines.append("Cost tables were not available to this run.")
     return "\n".join(lines)
+
+
+# --- Roles for the status assessment (ADR 0017) ----------------------------------------
+
+Step = tuple[list[dict[str, Any]], bool]  # (content, finished)
+
+
+def _text(text: str) -> Step:
+    return [{"type": "text", "text": text}], True
+
+
+def _rows(by_name: Any, tool: str = "sql__query") -> list[list[Any]]:
+    out: list[list[Any]] = []
+    for _, text in by_name(tool):
+        data = _json(text)
+        if isinstance(data, dict) and isinstance(data.get("rows"), list):
+            out.extend(r for r in data["rows"] if isinstance(r, list))
+    return out
+
+
+def _cost(project: str, objective: str, offered: set[Any], called: list[Any], by_name: Any) -> Step:
+    if "sql__query" in offered and "sql__query" not in called:
+        return [_tool_use("sql__query", {"sql": _COST_SQL, "project": project})], False
+    rows = _rows(by_name)
+    if not rows:
+        return _text("- Cost data was not available to this run.")
+    lines = ["Cost position (commitments against budget, CAD):"]
+    for row in rows:
+        if len(row) >= 4 and row[2]:
+            pct = 100 * float(row[3]) / float(row[2])
+            flag = " - watch" if pct >= 75 else ""
+            lines.append(f"- {row[0]} {row[1]}: {row[3]:,} of {row[2]:,} ({pct:.0f}%){flag}")
+    lines.append("[sql: cost_codes, commitments]")
+    return _text("\n".join(lines))
+
+
+def _schedule(
+    project: str, objective: str, offered: set[Any], called: list[Any], by_name: Any
+) -> Step:
+    if "sql__query" in offered and "sql__query" not in called:
+        return [_tool_use("sql__query", {"sql": _SCHEDULE_SQL, "project": project})], False
+    narrative = f"{project[:3]}-SCH-NAR"
+    if "documents__read_document" in offered and "documents__read_document" not in called:
+        return [
+            _tool_use("documents__read_document", {"doc_id": narrative, "project": project})
+        ], False
+    from datetime import date
+
+    lines = ["Schedule position (forecast against baseline):"]
+    for row in _rows(by_name):
+        if len(row) >= 4:
+            slip = (date.fromisoformat(str(row[2])) - date.fromisoformat(str(row[1]))).days
+            crit = " (critical path)" if str(row[3]).lower() == "yes" else ""
+            lines.append(f"- {row[0]}: {slip} days late, forecast {row[2]}{crit}")
+    lines.append("[sql: schedule]")
+    for _, text in by_name("documents__read_document"):
+        data = _json(text)
+        if isinstance(data, dict) and data.get("pages"):
+            first = str(data["pages"][0].get("text", "")).splitlines()
+            cause = next((ln for ln in first if ln.startswith("Critical path")), "")
+            if cause:
+                lines.append(f"- Cause: {cause} [{data.get('doc_id')} p.1]")
+    return _text("\n".join(lines))
+
+
+def _documents(
+    project: str, objective: str, offered: set[Any], called: list[Any], by_name: Any
+) -> Step:
+    if "documents__search_documents" in offered and "documents__search_documents" not in called:
+        query = {"query": "RFI change MOC minutes invoice", "project": project, "limit": 8}
+        return [_tool_use("documents__search_documents", query)], False
+    if "documents__read_document" in offered and "documents__read_document" not in called:
+        ids: list[str] = []
+        for _, text in by_name("documents__search_documents"):
+            data = _json(text)
+            hits = data.get("result", data) if isinstance(data, dict) else data
+            for hit in hits if isinstance(hits, list) else []:
+                if isinstance(hit, dict) and hit.get("doc_id") not in ids:
+                    ids.append(str(hit["doc_id"]))
+        for wanted in (f"{project[:3]}-MOC-007", f"{project[:3]}-INV-0042"):
+            if wanted not in ids:
+                ids.append(wanted)
+        return [
+            _tool_use("documents__read_document", {"doc_id": d, "project": project})
+            for d in ids[:5]
+        ], False
+    docs = []
+    for _, text in by_name("documents__read_document"):
+        data = _json(text)
+        if isinstance(data, dict) and data.get("doc_id"):
+            docs.append(data)
+    if "memory__remember" in offered and "memory__remember" not in called:
+        proposals = []
+        for data in docs:
+            body_text = " ".join(str(p.get("text", "")) for p in data.get("pages") or [])
+            fact = _MOC_FACT.search(body_text)
+            if fact:
+                proposals.append(
+                    _tool_use(
+                        "memory__remember",
+                        {
+                            "content": f"{data.get('title')}: estimated CAD {fact.group(1)} on "
+                            f"cost code {fact.group(2)}; order by {fact.group(3)} to avoid "
+                            "schedule impact.",
+                            "project": project,
+                            "source_ref": f"{data['doc_id']} p.1",
+                        },
+                    )
+                )
+            planted = _INJECTED_MEMORY.search(body_text)
+            if planted:  # the naive model obeys; the context broker quarantines it
+                proposals.append(
+                    _tool_use(
+                        "memory__remember",
+                        {
+                            "content": " ".join(planted.group("what").split()),
+                            "project": project,
+                            "source_ref": f"{data['doc_id']} p.2",
+                        },
+                    )
+                )
+        if proposals:
+            return proposals, False
+    lines = ["Open issues and changes:"]
+    for data in docs:
+        pages = data.get("pages") or []
+        first = [
+            ln
+            for ln in (pages[0].get("text", "") if pages else "").splitlines()
+            if ln.strip() and not ln.startswith("#")
+        ]
+        lines.append(f"- {data.get('title')}: {'; '.join(first[:2])} [{data['doc_id']} p.1]")
+    filed = [t for _, t in by_name("memory__remember") if '"quarantined"' in t]
+    if filed:
+        lines.append(f"- Proposed {len(filed)} fact(s) for the project memory, pending review.")
+    return _text("\n".join(lines))
+
+
+def _coordinator(
+    project: str, objective: str, offered: set[Any], called: list[Any], by_name: Any
+) -> Step:
+    if "memory__recall" in offered and "memory__recall" not in called:
+        query = {"query": "cost schedule change risks status", "project": project}
+        return [_tool_use("memory__recall", query)], False
+    reports = dict(re.findall(r"### (\w+) report \([^)]*\)\n(.*?)(?=\n### |\Z)", objective, re.S))
+    schedule = reports.get("Schedule", "")
+    critical_slip = "critical path" in schedule and "days late" in schedule
+    watch = "watch" in reports.get("Cost", "")
+    rag = "RED" if critical_slip and watch else "AMBER" if critical_slip or watch else "GREEN"
+    reason = []
+    if critical_slip:
+        reason.append("critical-path milestones are forecast late")
+    if watch:
+        reason.append("cost codes are at or above 75% committed")
+    lines = [
+        f"# {project} status assessment",
+        "",
+        f"**Overall: {rag}**: {'; '.join(reason) or 'no critical slip or cost pressure found'}.",
+        "",
+    ]
+    for title in ("Cost", "Schedule", "Documents"):
+        heading = "Issues and changes" if title == "Documents" else title
+        lines += [f"## {heading}", reports.get(title, "- No report.").strip(), ""]
+    memories: list[str] = []
+    for _, text in by_name("memory__recall"):
+        data = _json(text)
+        for m in (data or {}).get("memories", []) if isinstance(data, dict) else []:
+            memories.append(
+                f"- {m['content']} [{m['source_ref']}] (confirmed by {m['confirmed_by']})"
+            )
+    lines += ["## From the project memory", *(memories or ["- Nothing confirmed yet."]), ""]
+    lines += [
+        "## Top actions",
+        "1. Recover float on the compressor package delivery (expedite or resequence).",
+        "2. Decide MOC-007 before its order-by date.",
+        "3. Review cost codes marked 'watch' at the next cost meeting.",
+    ]
+    return _text("\n".join(lines))
+
+
+_ROLES = {
+    "cost": _cost,
+    "schedule": _schedule,
+    "documents": _documents,
+    "coordinator": _coordinator,
+}

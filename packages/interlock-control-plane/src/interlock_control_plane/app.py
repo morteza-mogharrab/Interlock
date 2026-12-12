@@ -34,15 +34,24 @@ from interlock_control_plane.schemas import (
     AuditOut,
     InternalApproval,
     InternalComplete,
+    InternalDelegate,
+    InternalDelegated,
+    InternalFollowUp,
     InternalStatus,
     InternalToken,
     ManifestApproveIn,
+    MemoryCreate,
+    MemoryOut,
+    MemoryReview,
     PolicyIn,
     PolicyOut,
     RunCreate,
     RunFinish,
     RunOut,
     RunStatusOut,
+    SimulatedDecision,
+    SimulateOut,
+    SimulateRequest,
     TokenExchangeIn,
     TokenExchangeOut,
     ToolOut,
@@ -50,7 +59,7 @@ from interlock_control_plane.schemas import (
     UserOut,
     VerifyOut,
 )
-from interlock_core import audit
+from interlock_core import audit, memory
 from interlock_core import temporal as durable
 from interlock_core.config import Settings, get_settings
 from interlock_core.db import make_engine, make_session_factory
@@ -62,10 +71,19 @@ from interlock_core.models import (
     Approval,
     AppUser,
     AuditEvent,
+    MemoryItem,
     Run,
     RunStatus,
     Tool,
     ToolServer,
+)
+from interlock_core.policy import (
+    AgentFacts,
+    PolicyEngine,
+    PolicyLoadError,
+    ToolFacts,
+    UserFacts,
+    read_policy_dir,
 )
 
 DB = Annotated[Session, Depends(get_db)]
@@ -141,7 +159,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     factory = session_factory or make_session_factory(make_engine(settings.database_url))
-    app = FastAPI(title="Interlock control plane", version="0.3.0")
+    app = FastAPI(title="Interlock control plane", version="0.4.0")
     app.state.sessions = factory
     app.state.settings = settings
     app.state.oidc = OidcVerifier(settings)
@@ -355,6 +373,11 @@ def create_app(
             )
 
         version = s.get(AgentVersion, run.agent_version_id)
+        workflow_name = (
+            durable.ASSESSMENT_WORKFLOW_NAME
+            if version and (version.config or {}).get("workflow") == "status_assessment"
+            else durable.WORKFLOW_NAME
+        )
         run.workflow_id = durable.workflow_id(str(run.id))
         run_input = {
             "run_id": str(run.id),
@@ -366,13 +389,15 @@ def create_app(
             "max_tokens": 4096,
             "approval_timeout_seconds": settings.approval_ttl_seconds,
             "tool_timeout_seconds": settings.durable_tool_timeout_seconds,
+            "approval_remind_seconds": settings.approval_remind_seconds,
+            "approval_escalate_seconds": settings.approval_escalate_seconds,
         }
         # The worker will look the run up by id, so it must be committed first.
         s.commit()
         try:
             client = await temporal()
             await client.start_workflow(
-                durable.WORKFLOW_NAME,
+                workflow_name,
                 run_input,
                 id=run.workflow_id,
                 task_queue=settings.temporal_task_queue,
@@ -526,6 +551,73 @@ def create_app(
             },
         )
 
+    @app.post("/v1/internal/runs/{run_id}/children", response_model=InternalDelegated)
+    def internal_delegate(
+        run_id: uuid.UUID, body: InternalDelegate, s: DB, _: Worker
+    ) -> InternalDelegated:
+        """A durable coordinator delegates to a specialist (same rules as token exchange)."""
+        parent = _run_or_404(s, run_id)
+        version = s.get(AgentVersion, parent.agent_version_id)
+        tenant_slug = service.tenant_slug(s, parent.tenant_id)
+        try:
+            child, _token, _ttl = service.delegate_run(
+                s,
+                settings,
+                tenant=service.get_tenant(s, tenant_slug),
+                parent=parent,
+                parent_tools=set(version.allowed_tools or []) if version else set(),
+                audience=body.agent,
+                scope=body.scope,
+                objective=body.objective,
+                budget_usd=body.budget_usd,
+                ttl=settings.token_ttl_seconds,
+            )
+        except errors as exc:
+            raise _err(exc) from exc
+        child.workflow_id = durable.workflow_id(str(child.id))
+        service.audit_human(
+            s,
+            tenant=tenant_slug,
+            actor=WORKER_ACTOR,
+            action="run/delegate",
+            resource=f"agent:{body.agent}",
+            run_id=str(child.id),
+            detail={
+                "parent_run_id": str(parent.id),
+                "scope_tools": child.scope_tools,
+                "budget_usd": str(child.budget_usd),
+            },
+        )
+        return InternalDelegated(
+            run_id=child.id,
+            workflow_id=child.workflow_id,
+            scope_tools=list(child.scope_tools or []),
+            budget_usd=float(child.budget_usd),
+        )
+
+    @app.post("/v1/internal/approvals/{approval_id}/follow-up")
+    def internal_follow_up(
+        approval_id: uuid.UUID, body: InternalFollowUp, s: DB, _: Worker
+    ) -> dict[str, Any]:
+        """Approval reminders and escalation (ADR 0016), driven by the run's workflow."""
+        a = s.get(Approval, approval_id)
+        if a is None:
+            raise HTTPException(404, "approval not found")
+        change = service.follow_up_approval(s, a, body.step)
+        if change is None or change.get("already"):
+            return {"status": a.status, "changed": False}
+        run = s.get(Run, a.run_id)
+        service.audit_human(
+            s,
+            tenant=service.tenant_slug(s, run.tenant_id) if run else "",
+            actor=WORKER_ACTOR,
+            action=f"approval/{body.step}",
+            resource=a.action,
+            run_id=str(a.run_id),
+            detail={"approval_id": str(a.id), **change},
+        )
+        return {"status": a.status, "changed": True, **change}
+
     @app.get("/v1/internal/approvals/{approval_id}", response_model=InternalApproval)
     def internal_approval(approval_id: uuid.UUID, s: DB, _: Worker) -> InternalApproval:
         a = s.get(Approval, approval_id)
@@ -537,6 +629,184 @@ def create_app(
             if expires <= datetime.now(UTC):
                 a.status = status = "expired"
         return InternalApproval(id=a.id, status=status)
+
+    # --- Memory (ADR 0011) -------------------------------------------------------------
+
+    def _memory_out(m: MemoryItem) -> MemoryOut:
+        return MemoryOut(
+            id=m.id,
+            scope=m.scope,
+            scope_key=m.scope_key,
+            project=m.scope_key.rsplit("@", 1)[-1],
+            content=m.content,
+            source_ref=m.source_ref,
+            source_run_id=m.source_run_id,
+            author=m.author,
+            state=m.state,
+            flags=list(m.flags or []),
+            reviewed_by=m.reviewed_by,
+            reviewed_at=m.reviewed_at,
+            created_at=m.created_at,
+        )
+
+    def _memory_visible(principal: Principal, m: MemoryItem) -> bool:
+        project = m.scope_key.rsplit("@", 1)[-1]
+        return project in principal.projects or "admin" in principal.roles
+
+    @app.get("/v1/memories", response_model=list[MemoryOut])
+    def list_memories(
+        s: DB, principal: CurrentPrincipal, state: str = "quarantined"
+    ) -> list[MemoryOut]:
+        rows = s.execute(
+            select(MemoryItem)
+            .where(MemoryItem.tenant_id == principal.tenant.id, MemoryItem.state == state)
+            .order_by(MemoryItem.created_at.desc())
+            .limit(200)
+        ).scalars()
+        return [_memory_out(m) for m in rows if _memory_visible(principal, m)]
+
+    @app.post("/v1/memories", response_model=MemoryOut, status_code=201)
+    def add_memory(body: MemoryCreate, s: DB, principal: Approver) -> MemoryOut:
+        """A person on the project records a fact directly. It is active at once."""
+        if body.project not in principal.projects:
+            raise HTTPException(403, f"you are not on {body.project}")
+        item, _ = memory.propose(
+            s,
+            tenant_id=principal.tenant.id,
+            project=body.project,
+            agent_slug="",
+            author=f"user:{principal.email}",
+            content=body.content,
+            source_ref=body.source_ref,
+            source_run_id=None,
+            company_domain=settings.company_domain,
+        )
+        if item.state == "quarantined":
+            memory.review(s, item, reviewer=principal.email, confirm=True)
+        service.audit_human(
+            s,
+            tenant=principal.tenant.slug,
+            actor=principal.email,
+            action="memory/add",
+            resource=f"memory:{item.id}",
+            detail={"project": body.project, "content_sha256": item.content_sha256},
+        )
+        return _memory_out(item)
+
+    @app.post("/v1/memories/{memory_id}/review", response_model=MemoryOut)
+    def review_memory(
+        memory_id: uuid.UUID, body: MemoryReview, s: DB, principal: Approver
+    ) -> MemoryOut:
+        """Confirm or reject a memory an agent proposed. Only confirmed memories are
+        recalled. The person whose run proposed it cannot confirm it."""
+        m = s.get(MemoryItem, memory_id)
+        if m is None or m.tenant_id != principal.tenant.id:
+            raise HTTPException(404, "memory not found")
+        project = m.scope_key.rsplit("@", 1)[-1]
+        if project not in principal.projects:
+            raise HTTPException(403, f"you are not on {project}")
+        if body.confirm and m.source_run_id is not None:
+            source = s.get(Run, m.source_run_id)
+            if source is not None and source.on_behalf_of.lower() == principal.email.lower():
+                raise HTTPException(
+                    403, "separation of duties: a memory from your own run needs another reviewer"
+                )
+        try:
+            memory.review(s, m, reviewer=principal.email, confirm=body.confirm)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        service.audit_human(
+            s,
+            tenant=principal.tenant.slug,
+            actor=principal.email,
+            action="memory/review",
+            resource=f"memory:{m.id}",
+            decision="allow" if body.confirm else "deny",
+            run_id=str(m.source_run_id) if m.source_run_id else None,
+            detail={
+                "state": m.state,
+                "flags": list(m.flags or []),
+                "content_sha256": m.content_sha256,
+            },
+        )
+        return _memory_out(m)
+
+    # --- Policy simulator ---------------------------------------------------------------
+
+    @app.post("/v1/policies/simulate", response_model=SimulateOut)
+    def simulate(body: SimulateRequest, s: DB, principal: Approver) -> SimulateOut:
+        """What would Interlock decide for this call, now and with these policy edits?
+        Nothing is saved. Use it before ``PUT /v1/policies/{name}``."""
+        try:
+            agent = service.get_agent(s, principal.tenant, body.agent_slug)
+        except errors as exc:
+            raise _err(exc) from exc
+        version = service.latest_version(s, agent)
+        user = s.execute(
+            select(AppUser).where(
+                AppUser.tenant_id == principal.tenant.id, AppUser.email == body.user_email
+            )
+        ).scalar_one_or_none()
+        if version is None or user is None:
+            raise HTTPException(404, "agent version or user not found")
+        try:
+            tool_row = service.get_tool(s, body.tool)
+            tool = ToolFacts(body.tool, tool_row.risk, dict(tool_row.context_map or {}))
+        except service.NotFound:
+            tool = ToolFacts(body.tool)
+        agent_facts = AgentFacts(
+            slug=agent.slug,
+            status=agent.status.value,
+            version=version.version,
+            allowed_tools=frozenset(version.allowed_tools or []),
+            allowed_projects=frozenset(version.allowed_projects or []),
+            models=frozenset((version.config or {}).get("models", [])),
+        )
+        user_facts = UserFacts(
+            email=user.email,
+            roles=frozenset(user.roles or []),
+            projects=frozenset(user.projects or []),
+            disciplines=frozenset(user.disciplines or []),
+            active=user.active,
+        )
+        context = {
+            "project": body.project,
+            "on_behalf_of": user.email,
+            "run_id": "simulation",
+            "delegated": body.delegated,
+        } | PolicyEngine.derive_context(tool, body.arguments)
+        schema, _ = read_policy_dir(settings.policy_dir)
+        sources = {p.name: (p.kind, p.cedar) for p in service.active_policies(s, principal.tenant)}
+        proposed_sources = dict(sources)
+        for name, change in body.changes.items():
+            if change.cedar.strip():
+                proposed_sources[name] = (change.kind, change.cedar)
+            else:
+                proposed_sources.pop(name, None)
+        try:
+            current_engine = PolicyEngine.from_sources(schema, sources)
+            proposed_engine = PolicyEngine.from_sources(schema, proposed_sources)
+        except PolicyLoadError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        def run(engine: PolicyEngine) -> SimulatedDecision:
+            d = engine.decide_tool(agent_facts, user_facts, "invoke_tool", tool, context)
+            role = (
+                engine.approval_routing(d.policy_ids)["approver_role"]
+                if d.effect.value == "require_approval"
+                else None
+            )
+            return SimulatedDecision(
+                decision=d.effect.value, policy_ids=list(d.policy_ids), approver_role=role
+            )
+
+        current, proposed = run(current_engine), run(proposed_engine)
+        return SimulateOut(
+            context={k: v for k, v in context.items() if k != "user"},
+            current=current,
+            proposed=proposed,
+            changed=current != proposed,
+        )
 
     # --- Users ------------------------------------------------------------------------
 
@@ -644,7 +914,7 @@ def create_app(
             .order_by(Approval.created_at)
         ).all()
         return [
-            _approval_out(a, r, s)
+            _approval_out(a, r, s, principal)
             for a, r in rows
             if r.project_code in principal.projects or "admin" in principal.roles
         ]
@@ -673,7 +943,7 @@ def create_app(
                 "args_sha256": approval.args_sha256,
             },
         )
-        out = _approval_out(approval, run, s)
+        out = _approval_out(approval, run, s, principal)
         if run.workflow_id:
             # Commit first: the workflow re-issues the call as soon as it hears, and the
             # gateway must see the decision. A lost signal is caught by the workflow's
@@ -785,6 +1055,9 @@ def _run_status(s: Session, run: Run) -> RunStatusOut:
     pending = s.execute(
         select(Approval.id).where(Approval.run_id == run.id, Approval.status == "pending")
     ).scalars()
+    children = s.execute(
+        select(Run.id).where(Run.parent_run_id == run.id).order_by(Run.created_at)
+    ).scalars()
     return RunStatusOut(
         run_id=run.id,
         agent=agent.slug if agent else "?",
@@ -803,12 +1076,15 @@ def _run_status(s: Session, run: Run) -> RunStatusOut:
         workflow_id=run.workflow_id,
         result=run.result or {},
         pending_approvals=list(pending),
+        children=list(children),
         created_at=run.created_at,
         finished_at=run.finished_at,
     )
 
 
-def _approval_out(a: Approval, r: Run, s: Session | None = None) -> ApprovalOut:
+def _approval_out(
+    a: Approval, r: Run, s: Session | None = None, principal: Principal | None = None
+) -> ApprovalOut:
     agent_slug = ""
     if s is not None:
         version = s.get(AgentVersion, r.agent_version_id)
@@ -828,4 +1104,12 @@ def _approval_out(a: Approval, r: Run, s: Session | None = None) -> ApprovalOut:
         args_sha256=a.args_sha256,
         expires_at=a.expires_at,
         agent=agent_slug,
+        approver_role=str((a.request or {}).get("approver_role") or "approver"),
+        escalate_to=str((a.request or {}).get("escalate_to") or "admin"),
+        escalated=bool((a.request or {}).get("escalated")),
+        reminders=int((a.request or {}).get("reminders") or 0),
+        can_decide=principal is not None
+        and a.status == "pending"
+        and bool(service.approval_deciders(a) & set(principal.roles))
+        and principal.email.lower() != r.on_behalf_of.lower(),
     )

@@ -90,6 +90,8 @@ def test_durable_run_starts_a_workflow_and_returns_no_token(cp, temporal):
         "max_tokens",
         "approval_timeout_seconds",
         "tool_timeout_seconds",
+        "approval_remind_seconds",
+        "approval_escalate_seconds",
     }
     assert "eyJ" not in str(wf["arg"])  # no JWTs
     detail = cp.get(f"/v1/runs/{run['run_id']}", headers=auth("dev-pm")).json()

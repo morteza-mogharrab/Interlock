@@ -19,7 +19,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 
-from interlock_agents.durable import Activities, AgentRunWorkflow
+from interlock_agents.durable import Activities, AgentRunWorkflow, StatusAssessmentWorkflow
 from interlock_core.config import Settings
 from interlock_core.temporal import connect
 
@@ -29,7 +29,14 @@ log = logging.getLogger("interlock.worker")
 # workflow code never calls them; passing them through keeps the sandbox from
 # re-importing them per workflow run.
 RESTRICTIONS = SandboxRestrictions.default.with_passthrough_modules(
-    "anthropic", "httpx", "httpx2", "httpcore", "mcp", "interlock_sdk", "interlock_agents.analyst"
+    "anthropic",
+    "httpx",
+    "httpx2",
+    "httpcore",
+    "mcp",
+    "interlock_sdk",
+    "interlock_agents.analyst",
+    "interlock_agents.prompts",
 )
 
 
@@ -42,7 +49,7 @@ def build_worker(client: Client, settings: Settings) -> Worker:
     return Worker(
         client,
         task_queue=settings.temporal_task_queue,
-        workflows=[AgentRunWorkflow],
+        workflows=[AgentRunWorkflow, StatusAssessmentWorkflow],
         activities=activities.all(),
         workflow_runner=SandboxedWorkflowRunner(restrictions=RESTRICTIONS),
     )

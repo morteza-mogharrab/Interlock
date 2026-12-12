@@ -85,18 +85,19 @@ jobs:
       - name: Bring the stack up
         run: |
           docker compose -f deploy/compose/docker-compose.yml up -d --build \
-            postgres migrate temporal gateway control-plane worker tool-documents tool-email tool-sql
+            postgres migrate temporal gateway control-plane worker tool-documents tool-email tool-sql tool-changes
           for i in $(seq 1 60); do
             curl -sf http://localhost:8080/readyz && curl -sf http://localhost:8000/healthz && break
             sleep 5
           done
           curl -sf http://localhost:8080/readyz && curl -sf http://localhost:8000/healthz
-      - name: Run the Phase 0 and Phase 2 demos
+      - name: Run the Phase 0, 2 and 3 demos
         run: |
           uv sync --frozen
           uv run python scripts/demo_phase0.py
           INTERLOCK_COMPOSE="docker compose -f deploy/compose/docker-compose.yml" \
             uv run python scripts/demo_phase2.py
+          uv run python scripts/demo_phase3.py
       - name: Logs on failure
         if: failure()
         run: docker compose -f deploy/compose/docker-compose.yml logs

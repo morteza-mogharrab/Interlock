@@ -3,16 +3,30 @@ import type { Api, Me } from "../api";
 import { usePoll } from "../hooks";
 import { ErrorLine, Status, when } from "../ui";
 
-const EXAMPLES = [
-  "Draft an email to dana.whitford@aurora-energy.example about the open cost risks on Aurora.",
-  "Email the summary to dana.whitford@aurora-energy.example once it is ready.",
-  "What are the open cost risks on this project?",
+const AGENTS: { slug: string; label: string; examples: string[] }[] = [
+  {
+    slug: "status-coordinator",
+    label: "Status assessment (coordinator + 3 specialists)",
+    examples: ["Assess the status of Project Aurora for the monthly leadership review."],
+  },
+  {
+    slug: "project-analyst",
+    label: "Project analyst",
+    examples: [
+      "Draft an email to dana.whitford@aurora-energy.example about the open cost risks on Aurora.",
+      "Email the summary to dana.whitford@aurora-energy.example once it is ready.",
+      "Submit a change order for MOC-007 for CAD 186,000 on cost code 2100.",
+      "Submit a change order for MOC-009 for CAD 420,000 on cost code 2000.",
+    ],
+  },
 ];
 
 export function Runs({ api, me }: { api: Api; me: Me }) {
   const runs = usePoll(() => api.runs(), 2000, [api]);
   const [project, setProject] = useState(me.projects[0] ?? "");
-  const [objective, setObjective] = useState(EXAMPLES[0]);
+  const [agent, setAgent] = useState(AGENTS[0].slug);
+  const examples = AGENTS.find((a) => a.slug === agent)?.examples ?? [];
+  const [objective, setObjective] = useState(AGENTS[0].examples[0]);
   const [budget, setBudget] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -23,7 +37,7 @@ export function Runs({ api, me }: { api: Api; me: Me }) {
     setError(null);
     try {
       const { run_id } = await api.startRun({
-        agent_slug: "project-analyst",
+        agent_slug: agent,
         project,
         objective,
         budget_usd: budget,
@@ -42,10 +56,27 @@ export function Runs({ api, me }: { api: Api; me: Me }) {
         <section className="card">
           <h2>Start a durable run</h2>
           <p className="muted">
-            The project analyst runs on a Temporal worker, on your behalf. Restart the worker mid-run:
-            it carries on, and no email is sent twice.
+            Runs execute on a Temporal worker, on your behalf. The status assessment delegates to cost,
+            schedule and document specialists, each a governed child run with narrower tools. Restart
+            the worker mid-run: it carries on, and nothing is sent twice.
           </p>
           <div className="row">
+            <label>
+              Agent
+              <select
+                value={agent}
+                onChange={(e) => {
+                  setAgent(e.target.value);
+                  setObjective(AGENTS.find((a) => a.slug === e.target.value)?.examples[0] ?? "");
+                }}
+              >
+                {AGENTS.map((a) => (
+                  <option key={a.slug} value={a.slug}>
+                    {a.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label>
               Project
               <select value={project} onChange={(e) => setProject(e.target.value)}>
@@ -64,9 +95,9 @@ export function Runs({ api, me }: { api: Api; me: Me }) {
             <textarea rows={2} value={objective} onChange={(e) => setObjective(e.target.value)} />
           </label>
           <div className="row">
-            {EXAMPLES.map((ex) => (
+            {examples.map((ex) => (
               <button key={ex} className="link" onClick={() => setObjective(ex)}>
-                {ex.split(" ").slice(0, 4).join(" ")}…
+                {ex.split(" ").slice(0, 6).join(" ")}…
               </button>
             ))}
           </div>

@@ -20,6 +20,7 @@ TOOLS = {
     "documents": ["search_documents", "read_document", "delete_everything"],
     "email": ["draft_email", "send_email"],
     "sql": ["list_tables", "query"],
+    "changes": ["submit_change_order"],
 }
 
 

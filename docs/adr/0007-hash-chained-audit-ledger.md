@@ -12,7 +12,8 @@ after the fact. Traces are sampled and mutable; they are not an audit log.
   (action, resource, SHA-256 of arguments and of result), why (decision and policy ids),
   when, and the trace id.
 - `hash = sha256(prev_hash || canonical_json(row))`, starting from 64 zeros. Writers take
-  a transaction-scoped advisory lock on PostgreSQL so the chain never forks.
+  a transaction-scoped advisory lock on PostgreSQL so the chain never forks. On SQLite
+  (dev and tests) a zero-row INSERT takes the database write lock first (Phase 3).
 - A database trigger (migration 0001) rejects UPDATE and DELETE on `audit_event`.
 - `GET /v1/audit/verify` and `interlock_core.audit.verify_chain` recompute the chain.
 - Arguments and results are stored as hashes only. Phase 1 adds an optional encrypted

@@ -3,17 +3,18 @@ import { api, type Me } from "./api";
 import { currentSession, oidc, signOut, devKeySession, type Session } from "./auth";
 import { Agents } from "./pages/Agents";
 import { Approvals } from "./pages/Approvals";
+import { Memory } from "./pages/Memory";
 import { AuditLog } from "./pages/AuditLog";
 import { Policies } from "./pages/Policies";
 import { RunDetail } from "./pages/RunDetail";
 import { Runs } from "./pages/Runs";
 
-type Route = { page: "runs" | "run" | "approvals" | "audit" | "agents" | "policies"; id?: string };
+type Route = { page: "runs" | "run" | "approvals" | "memory" | "audit" | "agents" | "policies"; id?: string };
 
 function parse(hash: string): Route {
   const [page, id] = hash.replace(/^#\/?/, "").split("/");
   if (page === "run" && id) return { page: "run", id };
-  if (["approvals", "audit", "agents", "policies"].includes(page)) return { page: page as Route["page"] };
+  if (["approvals", "memory", "audit", "agents", "policies"].includes(page)) return { page: page as Route["page"] };
   return { page: "runs" };
 }
 
@@ -55,6 +56,7 @@ export function App() {
   const nav: [Route["page"], string][] = [
     ["runs", "Runs"],
     ["approvals", "Approvals"],
+    ["memory", "Memory"],
     ["audit", "Audit"],
     ["agents", "Agents"],
     ["policies", "Policies"],
@@ -82,9 +84,10 @@ export function App() {
         {route.page === "run" && route.id && <RunDetail api={client} runId={route.id} me={me} />}
         {route.page === "approvals" &&
           (isApprover ? <Approvals api={client} me={me} /> : <p>Approvals need the approver role.</p>)}
+        {route.page === "memory" && <Memory api={client} me={me} />}
         {route.page === "audit" && <AuditLog api={client} />}
         {route.page === "agents" && <Agents api={client} me={me} />}
-        {route.page === "policies" && <Policies api={client} />}
+        {route.page === "policies" && <Policies api={client} me={me} />}
       </main>
     </div>
   );
@@ -104,6 +107,7 @@ function SignIn({ error, onDevKey }: { error: string | null; onDevKey: (key: str
         <select value={key} onChange={(e) => setKey(e.target.value)}>
           <option value="dev-pm">dev-pm (operator, Aurora)</option>
           <option value="dev-lead">dev-lead (approver, Aurora)</option>
+          <option value="dev-director">dev-director (project director, Aurora)</option>
           <option value="dev-admin">dev-admin (admin)</option>
           <option value="dev-field">dev-field (operator, engineering)</option>
           <option value="dev-borealis">dev-borealis (Borealis)</option>

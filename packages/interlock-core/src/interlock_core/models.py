@@ -265,7 +265,7 @@ class ToolCallRecord(TimestampMixin, Base):
 
 
 class MemoryItem(TimestampMixin, Base):
-    """Scoped memory with provenance. Embeddings (pgvector) are added in Phase 3."""
+    """Scoped memory with provenance and quarantine (ADR 0011)."""
 
     __tablename__ = "memory_item"
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -278,6 +278,14 @@ class MemoryItem(TimestampMixin, Base):
     trust: Mapped[str] = mapped_column(String(16), default="untrusted")
     state: Mapped[str] = mapped_column(String(16), default="quarantined")  # ASI06
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Phase 3 (ADR 0011): who wrote it, who confirmed it, why it looks risky, and a local
+    # embedding for recall. state: quarantined | active | rejected
+    author: Mapped[str] = mapped_column(String(200), default="")
+    reviewed_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    flags: Mapped[list[Any]] = mapped_column(JSONType, default=list)
+    embedding: Mapped[list[Any]] = mapped_column(JSONType, default=list)
+    content_sha256: Mapped[str] = mapped_column(String(64), default="")
 
 
 # --- Audit -------------------------------------------------------------------------

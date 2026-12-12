@@ -21,6 +21,7 @@ DEV_KEYS = {
     "dev-lead": f"controls.lead@{DOMAIN}",
     "dev-field": f"field.engineer@{DOMAIN}",
     "dev-borealis": f"pm.borealis@{DOMAIN}",
+    "dev-director": f"director@{DOMAIN}",
 }
 
 
@@ -30,7 +31,7 @@ def make_settings(db_url: str, **overrides: object) -> Settings:
         "policy_dir": str(ROOT / "policies"),
         "seed_tool_servers": (
             "documents=http://documents.test/mcp,email=http://email.test/mcp,"
-            "sql=http://sql.test/mcp"
+            "sql=http://sql.test/mcp,changes=http://changes.test/mcp"
         ),
         "dev_api_keys": ",".join(f"{k}:{v}" for k, v in DEV_KEYS.items()),
         "policy_reload_seconds": 0.0,

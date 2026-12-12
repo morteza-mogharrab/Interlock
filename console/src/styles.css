@@ -53,3 +53,6 @@ pre.result { white-space: pre-wrap; }
 .signin h1 { margin: 0; }
 details { margin: 0.5rem 0; }
 .approval header { display: block; padding: 0; border: none; background: none; }
+blockquote { margin: 0.5rem 0; padding: 0.5rem 0.75rem; border-left: 3px solid #94a3b8; background: #f8fafc; }
+textarea.mono { width: 100%; }
+summary .link { margin-left: 0.75rem; }

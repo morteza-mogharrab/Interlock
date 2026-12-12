@@ -1,7 +1,7 @@
 # Compose reads .env from the compose file's directory by default; use the repo-root one.
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml $(if $(wildcard .env),--env-file .env,)
 
-.PHONY: help install lint typecheck test test-pg check up down logs demo demo0 demo2 restart-worker console agent token anchor verify-anchors data migrate clean
+.PHONY: help install lint typecheck test test-pg check up down logs demo demo0 demo2 demo3 restart-worker console agent token anchor verify-anchors data migrate clean
 
 help:            ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -41,6 +41,9 @@ demo:            ## Phase 1 demo: the LLM agent, three people, one gateway (stac
 
 demo2:           ## Phase 2 demo: durable run, worker killed mid-run, approval, exactly one email
 	INTERLOCK_COMPOSE="$(COMPOSE)" uv run python scripts/demo_phase2.py
+
+demo3:           ## Phase 3 demo: specialist agents, memory review, delegation of authority
+	uv run python scripts/demo_phase3.py
 
 restart-worker:  ## Kill the Temporal worker (SIGKILL) and start it again
 	$(COMPOSE) kill -s SIGKILL worker

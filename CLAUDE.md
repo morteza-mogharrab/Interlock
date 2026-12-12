@@ -27,6 +27,13 @@ changing code. These rules are not optional.
   tools must be safe to replay through the gateway's ledger (ADR 0015).
 - Approvals are grants for exact arguments, used once, before expiry (ADR 0004). Never
   add a path that executes a `require_approval` action without consuming a grant.
+- Memory an agent proposes is quarantined until a person confirms it (ADR 0011). Never
+  add a path that makes agent-written memory recallable without human review, and never
+  let an agent choose its memory scope: it comes from the run token.
+- Who may decide an approval comes from `@approver_role` / `@escalate_to` on Cedar
+  approval policies (ADR 0016). Never hard-code approval thresholds in Python.
+- Specialists are child runs created through `service.delegate_run` (ADR 0017): never
+  give a child a tool its parent does not hold.
 
 ## Conventions
 - Python 3.12+, typed (`mypy --strict` passes), Ruff for lint and format, line length 100.
@@ -35,7 +42,8 @@ changing code. These rules are not optional.
   review the migration by hand. Migrations must downgrade cleanly.
 - Tests: unit tests next to the area (`tests/test_<area>.py`); anything crossing HTTP
   boundaries goes in `tests/test_e2e.py`; anything needing a real Temporal server goes in
-  `tests/test_durable.py` (set `TEMPORAL_CLI_PATH` or put `temporal` on PATH).
+  `tests/test_durable.py` or `tests/test_assessment.py` (set `TEMPORAL_CLI_PATH` or put
+  `temporal` on PATH).
 - Console: `console/` (React + TypeScript + Vite). `npm run build` must pass.
 
 ## Before you say you are done

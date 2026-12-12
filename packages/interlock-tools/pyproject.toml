@@ -13,6 +13,7 @@ dependencies = [
 interlock-tool-documents = "interlock_tools.documents:main"
 interlock-tool-email = "interlock_tools.email_tool:main"
 interlock-tool-sql = "interlock_tools.sql_tool:main"
+interlock-tool-changes = "interlock_tools.changes_tool:main"
 
 [build-system]
 requires = ["hatchling>=1.25"]

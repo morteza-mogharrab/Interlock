@@ -29,13 +29,23 @@ run-token signing keys; agent definitions, users and policies.
 | ASI03 Identity and Privilege Abuse | Agent reaches data its human may not see | Agent AND human in Cedar (`user-must-belong-to-project`, `cost-data-requires-project-controls`); `on_behalf_of` = signed-in user; RS256 tokens | Phase 1 | `test_same_agent_sees_cost_tools_only_for_project_controls`, `test_tokens.py` |
 | ASI04 Agentic Supply Chain | Tool description changed after review | Registry in DB; manifest hash pinning; drift hidden, refused and audited; admin approval | Phase 1 | `test_changed_tool_description_is_hidden_and_refused` |
 | ASI05 Unexpected Code Execution | Model-written code escapes | No code tool yet; gVisor sandbox, no egress | Phase 4 | planned |
-| ASI06 Memory and Context Poisoning | Injected text saved as a lasting fact | Quarantine state and provenance on `memory_item` | Phase 3 (schema in Phase 0) | planned |
-| ASI07 Insecure Inter-Agent Communication | Sub-agent gets more than its parent | Token exchange: scope subset, same project/human, smaller budget, shorter life, `act` claim, delegation allow-list, depth cap; delegated runs cannot act externally | Phase 1 (delegation); Phase 3 (A2A) | `test_delegation_cannot_widen_scope_or_target_unlisted_agents` |
+| ASI06 Memory and Context Poisoning | Injected text saved as a lasting fact; memory read across projects | Context broker behind the gateway; every proposal quarantined until a person on the project confirms it; separation of duties on review; scope from the run token; provenance and reviewer returned with each recall; flags for reviewers; content never in audit (hash only) | Phase 3 | `test_assessment.py::test_status_assessment_runs_specialists_as_governed_child_runs`, `test_memory.py` |
+| ASI07 Insecure Inter-Agent Communication | Sub-agent gets more than its parent | Token exchange: scope subset, same project/human, smaller budget, shorter life, `act` claim, delegation allow-list, depth cap; delegated runs cannot act externally ; specialists are child runs with narrowed tools, one level deep, cancelled with their coordinator | Phase 1 (delegation); Phase 3 (specialists); A2A deferred | `test_delegation_cannot_widen_scope_or_target_unlisted_agents`, `test_kill_switch_stops_the_coordinator_and_its_specialists` |
 | ASI08 Cascading Failures | Runaway loops, spend, a stuck agent | Budget reservations (no overshoot under concurrency); per-run and per-agent rate limits; kill switch < 5 s that also cancels durable workflows; finishing a parent cancels children | Phase 1, Phase 2 (reservations, rate limits, workflow cancel) | `test_concurrent_reservations_never_exceed_the_budget`, `test_run_rate_limit`, `test_kill_switch_takes_effect_within_the_cache_window`, `test_kill_switch_cancels_a_parked_durable_run` |
-| ASI09 Human-Agent Trust Exploitation | Approver rubber-stamps own agent's request; agent swaps the arguments after approval; an old approval is replayed | Console inbox shows raw arguments and their hash; grants bound to argument hash, single use, expiring; separation of duties; approver must be on the project | Phase 1 (SoD); Phase 2 (grants, inbox) | `test_approvals_enforce_separation_of_duties`, `test_grant_is_bound_to_the_exact_arguments`, `test_approved_call_runs_once_with_its_grant` |
+| ASI09 Human-Agent Trust Exploitation | Approver rubber-stamps own agent's request; agent swaps the arguments after approval; an old approval is replayed | Console inbox shows raw arguments and their hash; grants bound to argument hash, single use, expiring; separation of duties; approver must be on the project; delegation of authority by amount, with reminders and escalation; hard limit above CAD 1M; policy simulator before changes | Phase 1 (SoD); Phase 2 (grants, inbox); Phase 3 (DoA) | `test_approvals_enforce_separation_of_duties`, `test_grant_is_bound_to_the_exact_arguments`, `test_approved_call_runs_once_with_its_grant`, `test_doa.py` |
 | ASI10 Rogue Agents | Compromised or drifting agent | Immutable versions; registry re-check on every call; suspend; signed audit anchors | Phase 1 (anchors); Phase 4 (anomaly) | `test_finished_run_token_is_refused`, `test_admin.py` |
 
-## Known gaps after Phase 2 (accepted, tracked)
+## Known gaps after Phase 3 (accepted, tracked)
+- Memory flags are heuristics (regular expressions). They help a reviewer; they are not
+  a classifier, and a careful attacker can write a planted "fact" without them. The
+  control is the human review and separation of duties, not the flags.
+- Reviewers can still be fooled by a plausible false fact with a real-looking source.
+  Provenance links back to the proposing run and document so it can be checked.
+- Reminders and escalations are recorded (audit, inbox counters) but not yet delivered
+  by email or chat (Phase 4 notification adapter).
+- Escalation defaults to `admin` for the largest change orders; organisations should
+  point `@escalate_to` at a business role.
+
 - Signing keys are stored in Postgres (encrypted at rest only by the volume). Phase 5:
   AWS KMS. The Temporal payload key and the worker service key come from environment
   variables; Phase 5 moves them to a secrets manager and rotates them.

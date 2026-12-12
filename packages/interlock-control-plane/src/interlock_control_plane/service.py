@@ -380,15 +380,56 @@ def exchange_token(
     parent_version = s.get(AgentVersion, parent.agent_version_id)
     if parent_version is None:
         raise NotFound("parent agent version not found")
-    parent_agent = s.get(Agent, parent_version.agent_id)
-    if parent_agent is None or parent_agent.status is not AgentStatus.active:
+    tenant = get_tenant(s, claims.tenant)
+    parent_tools = set(parent_version.allowed_tools or [])
+    if claims.scope_tools is not None:
+        parent_tools &= set(claims.scope_tools)
+    ttl = min(settings.token_ttl_seconds, claims.expires_at - int(time.time()))
+    if ttl <= 0:
+        raise Forbidden("subject token has expired")
+    return delegate_run(
+        s,
+        settings,
+        tenant=tenant,
+        parent=parent,
+        parent_tools=parent_tools,
+        audience=audience,
+        scope=scope,
+        objective=objective,
+        budget_usd=budget_usd,
+        ttl=ttl,
+    )
+
+
+def delegate_run(
+    s: Session,
+    settings: Settings,
+    *,
+    tenant: Tenant,
+    parent: Run,
+    parent_tools: set[str],
+    audience: str,
+    scope: list[str],
+    objective: str,
+    budget_usd: float | None,
+    ttl: int,
+) -> tuple[Run, str, int]:
+    """Create a sub-run for ``audience``. Shared by token exchange (in-process agents) and
+    by durable coordinators (the worker asks on the parent run's behalf). The rules are
+    the same either way: allow-listed child, same project and human, a subset of tools,
+    a smaller budget, bounded depth."""
+    parent_version = s.get(AgentVersion, parent.agent_version_id)
+    parent_agent = s.get(Agent, parent_version.agent_id) if parent_version else None
+    if parent_version is None or parent_agent is None:
+        raise NotFound("parent agent version not found")
+    if parent.status is not RunStatus.running:
+        raise Forbidden("parent run is not running")
+    if parent_agent.status is not AgentStatus.active:
         raise Forbidden("parent agent is not active")
     if audience not in (parent_version.config or {}).get("may_delegate_to", []):
         raise Forbidden(f"agent {parent_agent.slug!r} may not delegate to {audience!r}")
     if _delegation_depth(s, parent) + 1 > MAX_DELEGATION_DEPTH:
         raise Forbidden("delegation chain too deep")
-
-    tenant = get_tenant(s, claims.tenant)
     child = get_agent(s, tenant, audience)
     child_version = latest_version(s, child)
     if child_version is None:
@@ -396,12 +437,10 @@ def exchange_token(
     if parent.project_code not in (child_version.allowed_projects or []):
         raise Forbidden(f"agent {audience!r} is not allowed on project {parent.project_code}")
 
-    parent_tools = set(parent_version.allowed_tools or [])
-    if claims.scope_tools is not None:
-        parent_tools &= set(claims.scope_tools)
+    tools = set(parent_tools)
     if parent.scope_tools is not None:
-        parent_tools &= set(parent.scope_tools)
-    allowed = parent_tools & set(child_version.allowed_tools or [])
+        tools &= set(parent.scope_tools)
+    allowed = tools & set(child_version.allowed_tools or [])
     requested = set(scope) if scope else allowed
     if not requested or not requested <= allowed:
         raise Invalid(
@@ -413,9 +452,6 @@ def exchange_token(
     if remaining <= 0:
         raise Forbidden("parent run budget is exhausted")
     budget = min(Decimal(str(budget_usd if budget_usd is not None else 0.25)), remaining)
-    ttl = min(settings.token_ttl_seconds, claims.expires_at - int(time.time()))
-    if ttl <= 0:
-        raise Forbidden("subject token has expired")
 
     run, token = start_run(
         s,
@@ -598,8 +634,9 @@ def decide_approval(
             s.flush()
     if approval.status != "pending":
         raise Conflict(f"approval is already {approval.status}")
-    if "approver" not in (approver.roles or []) and "admin" not in (approver.roles or []):
-        raise Forbidden("approver role required")
+    allowed = approval_deciders(approval)
+    if not allowed & set(approver.roles or []):
+        raise Forbidden(f"delegation of authority: this approval needs one of {sorted(allowed)}")
     if run.project_code not in (approver.projects or []):
         raise Forbidden("approver is not on this project")
     if approver.email.lower() == run.on_behalf_of.lower():
@@ -610,6 +647,40 @@ def decide_approval(
     approval.decided_at = datetime.now(UTC)
     s.flush()
     return approval, run
+
+
+def approval_deciders(approval: Approval) -> set[str]:
+    """Roles that may decide this approval (ADR 0016). Plain approvals: an approver or an
+    admin. Delegation-of-authority approvals: the named role, plus the escalation role
+    once escalated."""
+    request = approval.request or {}
+    role = str(request.get("approver_role") or "approver")
+    roles = {role, "admin"} if role == "approver" else {role}
+    if request.get("escalated"):
+        roles.add(str(request.get("escalate_to") or "admin"))
+    return roles
+
+
+def follow_up_approval(s: Session, approval: Approval, step: str) -> dict[str, Any] | None:
+    """Reminder or escalation for a pending approval. Returns what changed, or None if the
+    approval is no longer pending (nothing to do)."""
+    if approval.status != "pending":
+        return None
+    request = dict(approval.request or {})
+    role = str(request.get("approver_role") or "approver")
+    if step == "remind":
+        request["reminders"] = int(request.get("reminders") or 0) + 1
+        change = {"to_role": role, "reminders": request["reminders"]}
+    elif step == "escalate":
+        if request.get("escalated"):
+            return {"already": True}
+        request["escalated"] = True
+        change = {"from_role": role, "to_role": str(request.get("escalate_to") or "admin")}
+    else:
+        raise Invalid("step must be remind or escalate")
+    approval.request = request
+    s.flush()
+    return change
 
 
 # --- Audit for human actions ----------------------------------------------------------

@@ -26,14 +26,14 @@ audit_event                (append-only, hash-chained; no foreign keys on purpos
 | `app_user` | The humans agents act for | Roles and projects live here, not in the identity provider (ADR 0014) |
 | `agent` | Accountable principal | `owner` answers for it, `sponsor` approved its scope; `status=suspended` is the kill switch |
 | `agent_version` | Reviewable, immutable definition | Changing scope (tools, projects, models, delegation) means a new version |
-| `run` | One objective, one human, one project | Token claims must match the run row on every call; `reserved_usd` holds in-flight model calls so `spent + reserved <= budget`; durable runs carry `workflow_id` and `result` |
-| `task` | Units of work in a run | Durable execution is in Temporal (ADR 0006); child workflows per task arrive with multi-agent work in Phase 3 |
-| `approval` | Human gate on consequential actions | Created by `require_approval` decisions (ADR 0004); separation of duties on decide; a grant for one argument hash, used once, before it expires |
+| `run` | One objective, one human, one project | Token claims must match the run row on every call; `reserved_usd` holds in-flight model calls so `spent + reserved <= budget`; durable runs carry `workflow_id` and `result`; specialists are child runs with `parent_run_id` and narrowed `scope_tools` (ADR 0017) |
+| `task` | Units of work in a run | Durable execution is in Temporal (ADR 0006); specialists run as child workflows (ADR 0017) |
+| `approval` | Human gate on consequential actions | Created by `require_approval` decisions (ADR 0004); separation of duties on decide; a grant for one argument hash, used once, before it expires; `request` holds the delegation-of-authority routing (`approver_role`, `escalate_to`, `escalated`, `reminders`) (ADR 0016) |
 | `tool_call_record` | Exactly-once tool effects | One row per (run, idempotency key); a retry gets the recorded response (ADR 0015) |
 | `policy` | Versioned policy history | The gateway's source of truth from Phase 1, hot-reloaded |
 | `tool_server`, `tool` | Tool registry | Manifest pinning (ADR 0013) |
 | `signing_key` | Run-token keys | Rotated with `interlock-admin rotate-key`; old keys stay published |
-| `memory_item` | Scoped memory | Quarantined by default when derived from untrusted input (ADR 0011) |
+| `memory_item` | Scoped memory | Every agent proposal starts `quarantined`; recall returns only `active`; `author`, `reviewed_by`, `reviewed_at`, `flags`, `embedding` (256-d feature hash, JSON) and `content_sha256` for de-duplication added in migration 0004 (ADR 0011) |
 | `audit_event` | Tamper-evident record | Text columns, not foreign keys, so audit survives deletes elsewhere (ADR 0007) |
 
 Models are in `packages/interlock-core/src/interlock_core/models.py`. They run on

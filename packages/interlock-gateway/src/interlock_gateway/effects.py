@@ -108,8 +108,10 @@ def find_or_create_approval(
     arguments: dict[str, Any],
     args_sha256: str,
     reason: str,
+    routing: dict[str, str] | None = None,
 ) -> str:
-    """One pending approval per (run, tool, arguments): retries do not flood the inbox."""
+    """One pending approval per (run, tool, arguments): retries do not flood the inbox.
+    ``routing`` says who may decide it (delegation of authority, ADR 0016)."""
     run_id = uuid.UUID(caller.claims.run_id)
     with session_scope(gw.sessions) as s:
         existing = s.execute(
@@ -126,7 +128,7 @@ def find_or_create_approval(
             id=uuid.uuid4(),
             run_id=run_id,
             action=tool,
-            request={"arguments": arguments},
+            request={"arguments": arguments, **(routing or {})},
             reason=reason,
             args_sha256=args_sha256,
             expires_at=utcnow() + timedelta(seconds=gw.settings.approval_ttl_seconds),

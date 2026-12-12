@@ -20,6 +20,7 @@ from temporalio.converter import DataConverter, PayloadCodec
 from interlock_core.config import Settings
 
 WORKFLOW_NAME = "AgentRunWorkflow"
+ASSESSMENT_WORKFLOW_NAME = "StatusAssessmentWorkflow"
 APPROVAL_SIGNAL = "approval_decided"
 _ENCODING = b"binary/interlock-aesgcm"
 

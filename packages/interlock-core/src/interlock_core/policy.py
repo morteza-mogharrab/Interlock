@@ -21,6 +21,8 @@ from typing import Any
 import cedarpy
 
 NAMESPACE = "Interlock"
+# Seniority for delegation-of-authority routing (ADR 0016), lowest first.
+ROLE_ORDER = ("approver", "project_director", "admin")
 
 
 class Effect(StrEnum):
@@ -84,6 +86,8 @@ class PolicyLoadError(Exception):
 class PolicySet:
     text: str
     ids: dict[str, str] = field(default_factory=dict)  # cedarpy "policyN" -> @id
+    # @id -> every annotation on that policy, e.g. {"approver_role": "project_director"}
+    annotations: dict[str, dict[str, str]] = field(default_factory=dict)
 
     @classmethod
     def parse(cls, text: str) -> PolicySet:
@@ -94,6 +98,7 @@ class PolicySet:
         except Exception as exc:  # cedarpy raises plain ValueError on parse errors
             raise PolicyLoadError(f"Cedar parse error: {exc}") from exc
         ids: dict[str, str] = {}
+        annotations: dict[str, dict[str, str]] = {}
         for key, body in parsed.get("staticPolicies", {}).items():
             pid = body.get("annotations", {}).get("id")
             if not pid:
@@ -101,7 +106,8 @@ class PolicySet:
             if pid in ids.values():
                 raise PolicyLoadError(f"Duplicate policy @id {pid!r}")
             ids[key] = pid
-        return cls(text=text, ids=ids)
+            annotations[pid] = {k: str(v) for k, v in body.get("annotations", {}).items()}
+        return cls(text=text, ids=ids, annotations=annotations)
 
     def name(self, key: str) -> str:
         return self.ids.get(key, key)
@@ -148,6 +154,28 @@ class PolicyEngine:
     def from_dir(cls, root: str | Path) -> PolicyEngine:
         schema, policies = read_policy_dir(root)
         return cls.from_sources(schema, policies)
+
+    def approval_routing(self, policy_ids: tuple[str, ...] | list[str]) -> dict[str, str]:
+        """Who may decide an approval, from the matching approval policies' annotations.
+
+        ``@approver_role("x")`` names the role an approver needs (delegation of authority);
+        ``@escalate_to("y")`` names who else may decide once the approval is escalated.
+        When several policies match, the most senior one wins: the last in ROLE_ORDER.
+        """
+        roles = [
+            self.approval.annotations.get(pid, {}).get("approver_role", "approver")
+            for pid in policy_ids
+            if pid in self.approval.annotations
+        ]
+        if not roles:
+            return {"approver_role": "approver", "escalate_to": "admin"}
+        role = max(roles, key=lambda r: ROLE_ORDER.index(r) if r in ROLE_ORDER else 0)
+        escalate = "admin"
+        for pid in policy_ids:
+            ann = self.approval.annotations.get(pid, {})
+            if ann.get("approver_role", "approver") == role and ann.get("escalate_to"):
+                escalate = ann["escalate_to"]
+        return {"approver_role": role, "escalate_to": escalate}
 
     # -- helpers ------------------------------------------------------------------
 
