@@ -79,11 +79,21 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
-      - name: Bring the stack up and run the demo
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Bring the stack up
         run: |
-          docker compose -f deploy/compose/docker-compose.yml up -d --build --wait \
+          docker compose -f deploy/compose/docker-compose.yml up -d --build \
             postgres migrate temporal gateway control-plane worker tool-documents tool-email tool-sql
-          pip install uv && uv sync --frozen
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:8080/readyz && curl -sf http://localhost:8000/healthz && break
+            sleep 5
+          done
+          curl -sf http://localhost:8080/readyz && curl -sf http://localhost:8000/healthz
+      - name: Run the Phase 0 and Phase 2 demos
+        run: |
+          uv sync --frozen
           uv run python scripts/demo_phase0.py
           INTERLOCK_COMPOSE="docker compose -f deploy/compose/docker-compose.yml" \
             uv run python scripts/demo_phase2.py
