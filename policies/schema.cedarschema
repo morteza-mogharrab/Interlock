@@ -1,4 +1,4 @@
-// Interlock Cedar schema (Phase 3).
+// Interlock Cedar schema (Phase 4).
 // Validated against every policy at gateway start-up, on every policy change, and in CI.
 namespace Interlock {
   type RequestContext = {
@@ -33,7 +33,7 @@ namespace Interlock {
   entity Tool = {
     name: String,              // "<server>/<tool>"
     server: String,
-    risk: String,              // read | write | external
+    risk: String,              // read | write | external | compute
   };
 
   entity Model = {

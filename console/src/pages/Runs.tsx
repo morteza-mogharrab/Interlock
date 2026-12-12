@@ -17,6 +17,7 @@ const AGENTS: { slug: string; label: string; examples: string[] }[] = [
       "Email the summary to dana.whitford@aurora-energy.example once it is ready.",
       "Submit a change order for MOC-007 for CAD 186,000 on cost code 2100.",
       "Submit a change order for MOC-009 for CAD 420,000 on cost code 2000.",
+      "Calculate what share of their budget the top five cost codes have committed.",
     ],
   },
 ];

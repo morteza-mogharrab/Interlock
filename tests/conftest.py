@@ -31,7 +31,7 @@ def make_settings(db_url: str, **overrides: object) -> Settings:
         "policy_dir": str(ROOT / "policies"),
         "seed_tool_servers": (
             "documents=http://documents.test/mcp,email=http://email.test/mcp,"
-            "sql=http://sql.test/mcp,changes=http://changes.test/mcp"
+            "sql=http://sql.test/mcp,changes=http://changes.test/mcp,code=http://code.test/mcp"
         ),
         "dev_api_keys": ",".join(f"{k}:{v}" for k, v in DEV_KEYS.items()),
         "policy_reload_seconds": 0.0,

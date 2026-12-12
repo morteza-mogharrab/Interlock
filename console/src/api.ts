@@ -93,6 +93,15 @@ export type SimRequest = {
   arguments: Record<string, unknown>;
   changes: Record<string, { kind: string; cedar: string }>;
 };
+export type Notification = {
+  id: string;
+  kind: string;
+  to: string[];
+  subject: string;
+  link: string;
+  facts: Record<string, unknown>;
+  at: string;
+};
 export type AuditEvent = {
   seq: number;
   occurred_at: string;
@@ -151,6 +160,7 @@ export function api(token: string) {
     putPolicy: (name: string, kind: string, cedar: string) =>
       call<Policy>("PUT", `/v1/policies/${name}`, { kind, cedar }),
     simulate: (body: SimRequest) => call<Simulation>("POST", "/v1/policies/simulate", body),
+    notifications: () => call<Notification[]>("GET", "/v1/notifications"),
     memories: (state = "quarantined") => call<Memory[]>("GET", `/v1/memories?state=${state}`),
     reviewMemory: (id: string, confirm: boolean) =>
       call<Memory>("POST", `/v1/memories/${id}/review`, { confirm }),

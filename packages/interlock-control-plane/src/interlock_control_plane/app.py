@@ -59,7 +59,7 @@ from interlock_control_plane.schemas import (
     UserOut,
     VerifyOut,
 )
-from interlock_core import audit, memory
+from interlock_core import audit, memory, notify
 from interlock_core import temporal as durable
 from interlock_core.config import Settings, get_settings
 from interlock_core.db import make_engine, make_session_factory
@@ -159,7 +159,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     factory = session_factory or make_session_factory(make_engine(settings.database_url))
-    app = FastAPI(title="Interlock control plane", version="0.4.0")
+    app = FastAPI(title="Interlock control plane", version="0.9.0")
     app.state.sessions = factory
     app.state.settings = settings
     app.state.oidc = OidcVerifier(settings)
@@ -616,6 +616,26 @@ def create_app(
             run_id=str(a.run_id),
             detail={"approval_id": str(a.id), **change},
         )
+        if run is not None:
+            to = notify.people_with_role(
+                s,
+                run.tenant_id,
+                run.project_code,
+                service.approval_deciders(a),
+                exclude=run.on_behalf_of,
+            )
+            what = "Reminder" if body.step == "remind" else "Escalated"
+            notify.send(
+                settings,
+                notify.Notification(
+                    kind=f"approval/{body.step}",
+                    tenant=service.tenant_slug(s, run.tenant_id),
+                    to=to,
+                    subject=f"{what}: approval still waiting for {a.action} on {run.project_code}",
+                    link=f"{settings.console_url}/#/approvals",
+                    facts={"approval": str(a.id), **change},
+                ),
+            )
         return {"status": a.status, "changed": True, **change}
 
     @app.get("/v1/internal/approvals/{approval_id}", response_model=InternalApproval)
@@ -964,6 +984,18 @@ def create_app(
         return out
 
     # --- Audit ------------------------------------------------------------------------
+
+    @app.get("/v1/notifications")
+    def list_notifications(principal: CurrentPrincipal, limit: int = 50) -> list[dict[str, Any]]:
+        """Notifications sent to you (admins: everyone in the tenant), newest first. Reads
+        the outbox; with webhook delivery the chat channel is the record instead."""
+        notes = [
+            n
+            for n in notify.read_outbox(settings)
+            if n.get("tenant") == principal.tenant.slug
+            and ("admin" in principal.roles or principal.email in n.get("to", []))
+        ]
+        return list(reversed(notes))[: max(1, min(limit, 200))]
 
     @app.get("/v1/audit", response_model=list[AuditOut])
     def list_audit(

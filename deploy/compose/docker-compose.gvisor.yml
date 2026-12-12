@@ -1,0 +1,14 @@
+# gVisor overlay (ADR 0020):  make up-gvisor
+# Runs the services that execute model-chosen actions under gVisor's user-space kernel,
+# so a container escape needs a gVisor escape first. Needs runsc installed and registered
+# with Docker (https://gvisor.dev/docs/user_guide/install/), on Linux. Docker Desktop on
+# macOS does not support custom runtimes; use the default stack there.
+services:
+  tool-code:
+    runtime: runsc
+  tool-sql:
+    runtime: runsc
+  worker:
+    runtime: runsc
+  agent:
+    runtime: runsc

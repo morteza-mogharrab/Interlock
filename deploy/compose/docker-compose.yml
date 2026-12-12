@@ -1,4 +1,4 @@
-# Interlock stack (Phase 3). From the repository root:  make up
+# Interlock stack (Phase 4). From the repository root:  make up
 # (builds the image once via the `migrate` service, then starts everything).
 #
 # Network layout is part of the security model (ADR 0001, ADR 0009):
@@ -6,6 +6,7 @@
 #                      no tools, no database, no internet, no model provider.
 #   tools  (internal)  gateway <-> MCP tool servers. Nothing else can reach a tool.
 #   data   (internal)  services <-> Postgres.
+#   sandbox (internal) gateway <-> the code tool only (ADR 0020).
 #   temporal (internal) control plane + workers <-> Temporal. Workflow payloads are
 #                      AES-GCM encrypted before they leave a process (ADR 0006).
 #   edge               published ports (127.0.0.1 only) and the gateway's egress to the
@@ -24,11 +25,19 @@ x-app: &app
   environment: &app-env
     INTERLOCK_DATABASE_URL: postgresql+psycopg://interlock:${POSTGRES_PASSWORD:-interlock}@postgres:5432/interlock
     INTERLOCK_POLICY_DIR: /app/policies
-    INTERLOCK_SEED_TOOL_SERVERS: documents=http://tool-documents:9101/mcp,email=http://tool-email:9102/mcp,sql=http://tool-sql:9103/mcp,changes=http://tool-changes:9104/mcp
+    INTERLOCK_SEED_TOOL_SERVERS: documents=http://tool-documents:9101/mcp,email=http://tool-email:9102/mcp,sql=http://tool-sql:9103/mcp,changes=http://tool-changes:9104/mcp,code=http://tool-code:9105/mcp
     # Development sign-in keys (refused when INTERLOCK_ENVIRONMENT=production).
     INTERLOCK_DEV_API_KEYS: ${INTERLOCK_DEV_API_KEYS:-dev-admin:admin@aurora-energy.example,dev-pm:pm.aurora@aurora-energy.example,dev-lead:controls.lead@aurora-energy.example,dev-field:field.engineer@aurora-energy.example,dev-borealis:pm.borealis@aurora-energy.example,dev-director:director@aurora-energy.example}
     OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     OTEL_SERVICE_NAME: interlock
+
+x-notify-env: &notify-env
+  # Approval requests, reminders, escalations and anomaly stops (ADR 0016, ADR 0019).
+  # "outbox" writes JSON lines to the notifications volume (make notifications);
+  # set INTERLOCK_NOTIFY_MODE=webhook and INTERLOCK_NOTIFY_WEBHOOK_URL for a chat channel.
+  INTERLOCK_NOTIFY_MODE: ${INTERLOCK_NOTIFY_MODE:-outbox}
+  INTERLOCK_NOTIFY_WEBHOOK_URL: ${INTERLOCK_NOTIFY_WEBHOOK_URL:-}
+  INTERLOCK_NOTIFY_OUTBOX_DIR: /app/.notifications
 
 x-durable-env: &durable-env
   INTERLOCK_TEMPORAL_ADDRESS: temporal:7233
@@ -69,17 +78,18 @@ services:
     <<: *app
     command: ["interlock-gateway"]
     environment:
-      <<: *app-env
+      <<: [*app-env, *notify-env]
       INTERLOCK_PORT: "8080"
       INTERLOCK_JWKS_URL: http://control-plane:8000/.well-known/jwks.json
       # "mock" runs the offline scripted model (no key needed). Set to "anthropic" and
       # provide ANTHROPIC_API_KEY in .env to use Claude. Only the gateway ever sees the key.
       INTERLOCK_MODEL_PROVIDER: ${INTERLOCK_MODEL_PROVIDER:-mock}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes: ["notifications:/app/.notifications"]
     depends_on:
       migrate: {condition: service_completed_successfully}
       control-plane: {condition: service_healthy}
-    networks: [edge, data, tools, agents]
+    networks: [edge, data, tools, agents, sandbox]
     ports: ["127.0.0.1:8080:8080"]
     healthcheck: &py-health
       test: ["CMD", "python", "-c", "import urllib.request,sys; urllib.request.urlopen('http://localhost:8080/readyz', timeout=3)"]
@@ -91,7 +101,7 @@ services:
     <<: *app
     command: ["interlock-control-plane"]
     environment:
-      <<: [*app-env, *durable-env]
+      <<: [*app-env, *durable-env, *notify-env]
       INTERLOCK_PORT: "8000"
       INTERLOCK_ANCHOR_DIR: /app/.anchors
       # Keycloak sign-in (tokens obtained via http://localhost:8081, see `make token`).
@@ -99,7 +109,7 @@ services:
       INTERLOCK_OIDC_JWKS_URL: http://keycloak:8081/realms/interlock/protocol/openid-connect/certs
       INTERLOCK_OIDC_AUDIENCE: interlock-control-plane
       INTERLOCK_CORS_ORIGINS: http://localhost:5173
-    volumes: ["anchors:/app/.anchors"]
+    volumes: ["anchors:/app/.anchors", "notifications:/app/.notifications"]
     depends_on:
       migrate: {condition: service_completed_successfully}
       temporal: {condition: service_healthy}
@@ -151,6 +161,21 @@ services:
       INTERLOCK_OUTBOX: /app/.outbox
       INTERLOCK_ALLOWED_HOSTS: tool-changes:9104
     networks: [tools]
+
+  tool-code:
+    # Runs model-written Python (ADR 0020). On its own internal network, shared only
+    # with the gateway, so sandboxed code cannot even see the other tool servers.
+    # `make up-gvisor` also runs it under gVisor (docker-compose.gvisor.yml).
+    <<: *app
+    command: ["interlock-tool-code"]
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 1.0
+    environment:
+      INTERLOCK_HOST: 0.0.0.0
+      INTERLOCK_PORT: "9105"
+      INTERLOCK_ALLOWED_HOSTS: tool-code:9105
+    networks: [sandbox]
 
   temporal:
     # Temporal dev server (in-memory: workflows survive worker restarts, not a restart of
@@ -252,8 +277,11 @@ networks:
     internal: true
   temporal:
     internal: true
+  sandbox:
+    internal: true
 
 volumes:
   pgdata: {}
   tempodata: {}
   anchors: {}
+  notifications: {}

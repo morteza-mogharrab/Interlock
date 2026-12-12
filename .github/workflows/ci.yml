@@ -46,6 +46,16 @@ jobs:
           uv run alembic downgrade base
       - name: Tests on SQLite
         run: uv run pytest -q
+      - name: Red-team suite (OWASP ASI01 to ASI10, every case must hold)
+        run: uv run python scripts/redteam.py --require-all --report redteam-report.md
+      - name: Grader self-check (evals)
+        run: uv run python scripts/run_evals.py --text-file tests/fixtures/assessment.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: redteam-report
+          path: redteam-report.md
+          if-no-files-found: ignore
       - name: Tests on PostgreSQL
         env:
           INTERLOCK_TEST_DATABASE_URL: postgresql+psycopg://interlock:interlock@localhost:5432/interlock_test
@@ -68,16 +78,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate compose file
-        run: docker compose -f deploy/compose/docker-compose.yml config -q
+      - name: Validate compose files
+        run: |
+          docker compose -f deploy/compose/docker-compose.yml config -q
+          docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/docker-compose.gvisor.yml config -q
       - name: Build image
         run: docker build -t interlock:ci .
-      - name: Scan image
+      # Vulnerabilities only in the image: the secret scanner flags docstrings inside
+      # third-party packages (e.g. the anthropic SDK) as GCP keys. Secrets are scanned in
+      # our own source tree in the next step instead.
+      - name: Scan image for vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: interlock:ci
+          scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          exit-code: "1"
+      - name: Scan the repository for secrets
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret
+          skip-dirs: console/node_modules,.venv
           exit-code: "1"
       - uses: astral-sh/setup-uv@v6
         with:
@@ -85,19 +109,28 @@ jobs:
       - name: Bring the stack up
         run: |
           docker compose -f deploy/compose/docker-compose.yml up -d --build \
-            postgres migrate temporal gateway control-plane worker tool-documents tool-email tool-sql tool-changes
+            postgres migrate temporal gateway control-plane worker tool-documents tool-email tool-sql tool-changes tool-code
           for i in $(seq 1 60); do
             curl -sf http://localhost:8080/readyz && curl -sf http://localhost:8000/healthz && break
             sleep 5
           done
           curl -sf http://localhost:8080/readyz && curl -sf http://localhost:8000/healthz
-      - name: Run the Phase 0, 2 and 3 demos
+      - name: Run the Phase 0, 2, 3 and 4 demos
         run: |
           uv sync --frozen
           uv run python scripts/demo_phase0.py
           INTERLOCK_COMPOSE="docker compose -f deploy/compose/docker-compose.yml" \
             uv run python scripts/demo_phase2.py
           uv run python scripts/demo_phase3.py
+          uv run python scripts/demo_phase4.py
+      - name: Evals against the live stack
+        run: uv run python scripts/run_evals.py --runs 2 --out eval-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report
+          path: eval-report.json
+          if-no-files-found: ignore
       - name: Logs on failure
         if: failure()
         run: docker compose -f deploy/compose/docker-compose.yml logs

@@ -1,4 +1,4 @@
-# Architecture (Phase 3 view)
+# Architecture (Phase 4 view)
 
 ```
                 ┌──────────────────── control plane :8000 ─────────────────────┐
@@ -59,6 +59,31 @@ Phase 3 adds a team of agents and project memory, again without new gateway step
 
 An A2A router for agents in other runtimes would map remote calls onto the same child-run
 model (ADR 0017).
+
+Phase 4 hardens the same path and adds a sandboxed code tool, still without new gateway
+steps:
+
+```
+  gateway /mcp/{server}
+     0 size limit on the request body (413) ── model gateway: same, request_too_large
+     1..5 identity, shape, supply chain, Cedar, audit (unchanged)
+     6 forward; result over the size limit → withheld, flag result-too-large
+       result text scanned → flags (hidden-text, addressed-to-ai, override-language,
+       zero-width-characters) in _meta["io.interlock/flags"] and audit detail
+     after any deny: anomaly.check_run (same DB session)
+       deny burst in window → run + children cancelled, stop_reason=anomaly, run/auto-stop
+       repeated auto-stops → agent/anomaly; optional suspend
+       → notify owner
+
+  internal "sandbox" network (no route out, only the gateway joins it)
+     tool-code :9105 ── code/run_python ── per call: python -I -S -B, env={}, temp dir,
+       rlimits (CPU, 256 MB, no file writes, 16 fds, no processes), wall timeout,
+       audit hook allow-list; optional gVisor runtime (docker-compose.gvisor.yml)
+
+  notifications (core/notify.py): approval/requested · approval/remind · approval/escalate
+     · run/auto-stop · agent/anomaly ──▶ outbox (notifications.jsonl) or webhook
+     ──▶ GET /v1/notifications ──▶ console Notifications page
+```
 
 ## Walk-through: a status assessment (Phase 3)
 

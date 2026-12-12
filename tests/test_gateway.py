@@ -21,6 +21,7 @@ TOOLS = {
     "email": ["draft_email", "send_email"],
     "sql": ["list_tables", "query"],
     "changes": ["submit_change_order"],
+    "code": ["run_python"],
 }
 
 

@@ -150,6 +150,8 @@ def run_demo(cp: str = CP) -> dict[str, Any]:
         decide = f"/v1/approvals/{aid}/decide"
         director = http.post(decide, json={"approve": True}, headers=DIRECTOR)
         say(f"    project director approves: HTTP {director.status_code}")
+        if director.status_code == 401:
+            say("    (dev-director is not a known key: add it to INTERLOCK_DEV_API_KEYS in .env)")
         big_final = wait_status(http, big, DONE)
 
         huge = change_order(http, "MOC-010", 1_500_000, "2000")

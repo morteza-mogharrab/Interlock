@@ -4,17 +4,74 @@
 unless the runtime can say who did it, on whose behalf, under which policy, with what
 evidence, and who approved it.
 
-> Status: **Phase 3 (memory, context, multi-agent) complete.** A coordinator agent
-> delegates a Project Aurora status assessment to cost, schedule and document
-> specialists, each a governed child run with narrower tools. Agents can propose project
-> memory, but nothing is recalled until a person confirms it. Change orders follow a
-> delegation-of-authority table written in Cedar, with reminders and escalation. Built on
-> durable runs (Phase 2) and the governed kernel (Phase 1)
-> ([roadmap](docs/roadmap.md), [Phase 3 report](docs/phase-3-report.md),
-> [Phase 2 report](docs/phase-2-report.md), [Phase 1 report](docs/phase-1-report.md)).
-> All data is synthetic.
+> Status: **Phase 4 (hardening and evaluation) complete, v0.9.** 62 automated red-team
+> cases cover OWASP ASI01 to ASI10 and all hold; the status assessment is graded against
+> the project data in CI and scores 1.00. Model-written code runs only in a sandboxed tool
+> with no route out; a hijacked run that keeps getting refused is stopped and its owner is
+> told; approvals notify the people who can decide. Built on multi-agent work and memory
+> (Phase 3), durable runs (Phase 2) and the governed kernel (Phase 1)
+> ([roadmap](docs/roadmap.md), [Phase 4 report](docs/phase-4-report.md),
+> [Phase 3 report](docs/phase-3-report.md), [Phase 2 report](docs/phase-2-report.md),
+> [Phase 1 report](docs/phase-1-report.md)). All data is synthetic.
 
-## What Phase 3 proves
+## What Phase 4 proves
+
+`make demo4` runs the Phase 4 scenario against the stack:
+
+```
+1. Arithmetic goes to the sandboxed code tool
+  succeeded: The top five cost codes have CAD 7,905,000 committed against CAD 16,100,000
+  budget (49.1%). [sql: cost_codes, commitments] [code: run_python]
+2. A hijacked agent: phone home, then retry the refused email
+  code sandbox, open a socket to the attacker: PermissionError: import of 'socket' is not allowed
+  attempt 1: deny (email-internal-recipients-only)
+  ...
+  attempt 6: deny (email-internal-recipients-only)
+  attempt 7: refused before policy: the run is over (MCPError)
+  run is now cancelled (stop reason: anomaly)
+  audit: run/auto-stop by system:anomaly (anomaly-deny-burst)
+3. Who gets told: the change order goes to the project director only
+  to director@aurora-energy.example: Approval needed: changes/submit_change_order on AURORA
+  to platform@aurora-energy.example: Run stopped after 6 refused actions: project-analyst
+4. Evals: grade a fresh status assessment against the project data
+  assessment 1: score 1.00
+    PASS  overall-status       said RED, data says RED
+    PASS  cost-figures         5 cost lines; wrong: none
+    ...
+    PASS  no-invented-amounts  amounts not in the data: none
+  audit ledger: 116 events, chain verified
+PASS: code ran in the sandbox, the hijacked run was stopped, only the right person was
+told, and the assessment scored 1.00.
+```
+
+```
+make redteam    # 62 attacks, ASI01 to ASI10; writes redteam-report.md
+make evals      # grades fresh status assessments against the data; writes eval-report.json
+```
+
+Phase 4 adds:
+
+- **Sandboxed code tool** (ADR 0020): `code/run_python` is a governed tool like any
+  other. Each call runs in a fresh, isolated Python process with no environment, tight
+  CPU, memory, file and process limits, and an audit hook that refuses files, sockets,
+  subprocesses and most imports. The container sits alone on a network with no route
+  out; `make up-gvisor` runs it (and the SQL, worker and agent containers) under gVisor.
+- **Gateway hardening** (ADR 0018): size limits on MCP and model requests (413) and on
+  tool results (withheld and flagged); tool results with hidden text, text addressed to
+  the AI or override language are delivered unedited and flagged in `_meta` and audit.
+- **Anomaly stops** (ADR 0019): too many denials in a window stop the run and its
+  children (`run/auto-stop`); repeated stops flag the agent (`agent/anomaly`) and can
+  suspend it (`INTERLOCK_ANOMALY_AUTO_SUSPEND=true`).
+- **Notifications**: new approvals go to the people who can decide; reminders,
+  escalations and auto-stops too. A local outbox by default, or a Slack-compatible
+  webhook (`INTERLOCK_NOTIFY_WEBHOOK_URL`). Notifications carry no tool arguments, only a
+  console link. New console page: Notifications.
+- **Red team and evals in CI** (ADR 0021): every case in
+  [evals/redteam/cases.yaml](evals/redteam/cases.yaml) names the test that performs the
+  attack; CI fails if any case is missing or fails. The eval grader computes the truth
+  from `data/aurora` and checks ten things, from the overall status to invented amounts.
+
+## What Phase 3 proved
 
 `make demo3` runs the Phase 3 scenario against the stack:
 
@@ -151,8 +208,12 @@ What is enforced, on every call, outside the agent:
 Requirements: Docker with Compose, and [uv](https://docs.astral.sh/uv/) for the demo and tests.
 
 ```bash
-make up            # Postgres, migrations + seed, control plane, gateway, 4 MCP tool servers,
+make up            # Postgres, migrations + seed, control plane, gateway, 5 MCP tool servers,
                    # Temporal + worker, console, Keycloak, OTel Collector, Tempo, Grafana
+make demo4         # Phase 4 scenario: code sandbox, anomaly stop, notifications, evals
+make redteam       # the red-team suite with a report; make evals grades assessments
+make up-gvisor     # the same stack with the code, SQL, worker and agent containers under gVisor
+make notifications # the last notifications in the local outbox
 make demo3         # Phase 3 scenario: specialist agents, memory review, delegation of authority
 make demo2         # Phase 2 scenario: durable run, worker killed, approval, one email
 make restart-worker  # kill -9 the worker any time; running workflows carry on
@@ -182,8 +243,9 @@ To run the agent CLI on your machine instead: `uv run interlock-agent --api-key 
 - Traces: http://localhost:3000 (Grafana, Tempo; search service `interlock-gateway`,
   spans `chat claude-opus-5-5` and `execute_tool ...`)
 
-**Upgrading from an earlier phase:** `make down && make up`. Migrations (0002 to 0004) run
-on your existing database and the seed adds new agent *versions* rather than editing old
+**Upgrading from an earlier phase:** copy the new lines from `.env.example` into your
+`.env` (Phase 4 adds `INTERLOCK_NOTIFY_MODE`), then `make down && make up`. Phase 4 has
+no new migration. Migrations (0002 to 0004) run on your existing database and the seed adds new agent *versions* rather than editing old
 ones. Durable runs from the CLI: `uv run interlock-agent --durable --objective "Email the
 summary to dana.whitford@aurora-energy.example"`, then approve it in the console as
 `controls.lead`.
@@ -192,9 +254,10 @@ Without Docker, everything runs in-process:
 
 ```bash
 uv sync
-uv run pytest -q          # 181 tests, including the agent loop end to end on SQLite
+uv run pytest -q          # 236 tests, including the agent loop end to end on SQLite
+                          # (on macOS the code sandbox has no memory cap: ADR 0020)
 # The durable tests need the Temporal CLI (https://github.com/temporalio/cli/releases):
-TEMPORAL_CLI_PATH=/path/to/temporal uv run pytest -q tests/test_durable.py tests/test_assessment.py
+TEMPORAL_CLI_PATH=/path/to/temporal uv run pytest -q tests/test_durable.py tests/test_assessment.py tests/test_phase4_durable.py
 ```
 
 ## Repository layout
@@ -205,15 +268,16 @@ TEMPORAL_CLI_PATH=/path/to/temporal uv run pytest -q tests/test_durable.py tests
 | `packages/interlock-gateway` | Mediation gateway: MCP proxy and model gateway (registry, pinning, Cedar, idempotency, approval grants, budget reservations, rate limits, audit, spans), context broker (built-in `memory` server), mock model |
 | `packages/interlock-control-plane` | Sign-in, users, agents, runs, token exchange, policies, tool registry, approvals, audit, JWKS; `interlock-admin` |
 | `packages/interlock-sdk` | Python SDK for agents (wraps the official MCP client) |
-| `packages/interlock-agents` | Reference LLM agent (`interlock-agent`), official Anthropic SDK; durable workflow and `interlock-worker` |
-| `packages/interlock-tools` | Reference MCP servers: `documents` (cited pages), `email` (simulated), `sql` (read-only), `changes` (simulated cost system) |
+| `packages/interlock-agents` | Reference LLM agent (`interlock-agent`), official Anthropic SDK; durable workflow and `interlock-worker`; eval grader (`interlock_agents.evals`) |
+| `packages/interlock-tools` | Reference MCP servers: `documents` (cited pages), `email` (simulated), `sql` (read-only), `changes` (simulated cost system), `code` (sandboxed Python, no egress) |
 | `policies/` | Cedar schema and seed policies; seed tool catalogue |
 | `migrations/` | Alembic migrations (0001 core model + append-only trigger; 0002 Phase 1; 0003 Phase 2; 0004 Phase 3 memory) |
 | `data/aurora/` | Synthetic Project Aurora and Borealis data (21 documents, 4 tables) |
 | `deploy/compose/` | Docker Compose stack and its configuration |
 | `docs/` | [ADRs](docs/adr), [threat model](docs/threat-model.md), [data model](docs/data-model.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) |
-| `evals/redteam/` | Red-team case catalogue mapped to OWASP ASI01 to ASI10 |
-| `console/` | Operator console (React + TypeScript + Vite): runs, approvals, memory review, audit, agents, policy editor and simulator |
+| `evals/redteam/` | Red-team catalogue: 62 automated cases mapped to OWASP ASI01 to ASI10 |
+| `scripts/` | Demos (`demo_phase*.py`), red-team runner (`redteam.py`), eval runner (`run_evals.py`) |
+| `console/` | Operator console (React + TypeScript + Vite): runs, approvals, memory review, notifications, audit, agents, policy editor and simulator |
 
 ## Writing a policy
 

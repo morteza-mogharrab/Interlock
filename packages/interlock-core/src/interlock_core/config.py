@@ -51,7 +51,8 @@ class Settings(BaseSettings):
     # Used only by the seed command to populate the tool registry: "name=url,...".
     seed_tool_servers: str = (
         "documents=http://localhost:9101/mcp,email=http://localhost:9102/mcp,"
-        "sql=http://localhost:9103/mcp,changes=http://localhost:9104/mcp"
+        "sql=http://localhost:9103/mcp,changes=http://localhost:9104/mcp,"
+        "code=http://localhost:9105/mcp"
     )
 
     # --- Model gateway (ADR 0012) ------------------------------------------------------
@@ -76,6 +77,25 @@ class Settings(BaseSettings):
     approval_escalate_seconds: int = 12 * 3600
     # Context broker (ADR 0011): how many memories a recall returns.
     memory_recall_limit: int = 5
+    # Phase 4 hardening (ADR 0018). Request and result size limits at the gateway.
+    mcp_max_request_bytes: int = 256 * 1024
+    model_max_request_bytes: int = 2 * 1024 * 1024
+    tool_max_result_bytes: int = 1024 * 1024
+    # Anomaly signals (ADR 0019): a run with this many denials inside the window is
+    # stopped; an agent with this many stopped runs inside its window is flagged to its
+    # owner, and suspended too if anomaly_auto_suspend is on.
+    anomaly_run_deny_limit: int = 6
+    anomaly_window_seconds: int = 600
+    anomaly_agent_stop_limit: int = 3
+    anomaly_agent_window_seconds: int = 86_400
+    anomaly_auto_suspend: bool = False
+    # Notifications (ADR 0016): "none", "outbox" (JSON lines in notify_outbox_dir) or
+    # "webhook" (Slack-compatible JSON POST to notify_webhook_url). Never carries tool
+    # arguments, only what happened and a console link.
+    notify_mode: str = "none"
+    notify_outbox_dir: str = ".notifications"
+    notify_webhook_url: str = ""
+    console_url: str = "http://localhost:5173"
     company_domain: str = "aurora-energy.example"
     # 32-byte key (hex) to encrypt workflow payloads (prompts, tool results) in Temporal's
     # history with AES-GCM. Empty stores them in clear text: dev only.

@@ -100,12 +100,12 @@ def durable_stack(tmp_path_factory, temporal_address) -> Iterator[dict[str, Any]
     from interlock_control_plane.seed import seed
     from interlock_core.db import make_engine, make_session_factory, session_scope
     from interlock_gateway.app import create_app as gw_app
-    from interlock_tools import changes_tool, documents, email_tool, sql_tool
+    from interlock_tools import changes_tool, code_tool, documents, email_tool, sql_tool
     from interlock_tools.serving import build_app
     from tests.conftest import make_settings, reset_schema
 
     tmp = tmp_path_factory.mktemp("durable")
-    ports = {k: _free_port() for k in ("docs", "email", "sql", "changes", "gw", "cp")}
+    ports = {k: _free_port() for k in ("docs", "email", "sql", "changes", "code", "gw", "cp")}
     url = os.getenv("INTERLOCK_TEST_DATABASE_URL") or f"sqlite:///{tmp / 'durable.db'}"
     engine = make_engine(url)
     reset_schema(engine)
@@ -116,7 +116,8 @@ def durable_stack(tmp_path_factory, temporal_address) -> Iterator[dict[str, Any]
             f"documents=http://127.0.0.1:{ports['docs']}/mcp,"
             f"email=http://127.0.0.1:{ports['email']}/mcp,"
             f"sql=http://127.0.0.1:{ports['sql']}/mcp,"
-            f"changes=http://127.0.0.1:{ports['changes']}/mcp"
+            f"changes=http://127.0.0.1:{ports['changes']}/mcp,"
+            f"code=http://127.0.0.1:{ports['code']}/mcp"
         ),
         jwks_url=f"http://127.0.0.1:{ports['cp']}/.well-known/jwks.json",
         manifest_ttl_seconds=60.0,
@@ -126,6 +127,8 @@ def durable_stack(tmp_path_factory, temporal_address) -> Iterator[dict[str, Any]
         durable_tool_timeout_seconds=4,
         approval_remind_seconds=2,
         approval_escalate_seconds=5,
+        notify_mode="outbox",
+        notify_outbox_dir=str(tmp / "notifications"),
     )
     with session_scope(sessions) as s:
         seed(s, settings)
@@ -137,6 +140,7 @@ def durable_stack(tmp_path_factory, temporal_address) -> Iterator[dict[str, Any]
         _Server(build_app(email_tool.server), ports["email"]),
         _Server(build_app(sql_tool.server), ports["sql"]),
         _Server(build_app(changes_tool.server), ports["changes"]),
+        _Server(build_app(code_tool.server), ports["code"]),
         _Server(cp_app(settings, session_factory=sessions), ports["cp"]),
         _Server(gw_app(settings, session_factory=sessions), ports["gw"]),
     ):

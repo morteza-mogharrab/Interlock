@@ -13,3 +13,5 @@ node_modules/
 .DS_Store
 console/dist/
 *.tsbuildinfo
+redteam-report.md
+eval-report.json

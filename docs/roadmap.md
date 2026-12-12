@@ -6,7 +6,7 @@
 | **1 Governed kernel** | Jan 11 to Mar 7, 2027 | Automated proof the agent cannot call an unlisted tool, read another project, or send email; every call in trace and ledger (v0.1). **Done**, see [Phase 1 report](phase-1-report.md) |
 | **2 Durable tasks and approval** | Mar 8 to May 2, 2027 | Worker killed mid-run completes without duplicate side effects; approval survives restart; kill switch < 5 s (v0.3). **Done**, see [Phase 2 report](phase-2-report.md) |
 | **3 Memory, context, multi-agent** | May 3 to Jun 27, 2027 | Project Aurora status assessment end to end; public alpha and demo video. **Done** (demo video storyboarded, recording is yours), see [Phase 3 report](phase-3-report.md) |
-| 4 Hardening and evaluation | Jun 28 to Aug 22, 2027 | Red-team suite (ASI01 to ASI10) blocked or escalated; evals in CI (v0.9) |
+| **4 Hardening and evaluation** | Jun 28 to Aug 22, 2027 | Red-team suite (ASI01 to ASI10) blocked or escalated; evals in CI (v0.9). **Done**, see [Phase 4 report](phase-4-report.md) |
 | 5 Launch and first workloads | Aug 23 to Oct 3, 2027 | Deployed to AWS from docs in under an hour; two unrelated workloads run unchanged (v1.0) |
 
 ## Phase 1 (done)
@@ -40,10 +40,22 @@ Deviations from the original plan, with reasons, are in the [Phase 1 report](pha
 - [ ] Demo video: storyboard in [demo-script.md](demo-script.md); recording needs a person and a screen
 - Deferred, with reasons: A2A between runtimes (ADR 0017: no second runtime yet); pgvector and a learned embedding model (ADR 0011: local feature hashing is enough at this scale and keeps tests offline)
 
-## Phase 4 backlog (next)
-- [ ] Red-team suite: at least five automated cases per OWASP ASI risk, in CI
-- [ ] Evals in CI: assessment quality (citations present and correct, figures match the data), with a real model behind a flag
-- [ ] gVisor for agent containers; a sandboxed code tool with no egress (ASI05)
-- [ ] Notification adapter for approval reminders and escalations (email or chat)
-- [ ] pgvector plus a learned embedding for memory recall, behind `memory.recall`
-- [ ] Anomaly signals on runs (spend, deny rate, unusual tools) feeding the kill switch (ASI10)
+## Phase 4 (done)
+- [x] Red-team suite: 62 automated cases, 5 to 8 per OWASP ASI risk, run in CI with a report (`make redteam`, ADR 0021)
+- [x] Evals in CI: the status assessment graded on ten checks (figures match the data, sources present, no planted text, no invented amounts) against ground truth computed from the data (`make evals`, ADR 0021); a real model can be graded the same way with `INTERLOCK_MODEL_PROVIDER=anthropic`
+- [x] Sandboxed code tool (`code/run_python`) on a network with no route out; gVisor overlay for the code, SQL, worker and agent containers (ADR 0020)
+- [x] Gateway hardening: request and result size limits, injection flags on tool results (ADR 0018)
+- [x] Anomaly stops: deny bursts stop the run and its children; repeated stops flag or suspend the agent (ADR 0019)
+- [x] Notifications for new approvals, reminders, escalations and auto-stops (outbox or Slack-compatible webhook); console Notifications page
+- Deferred, with reasons: pgvector and a learned embedding for memory recall. Confirmed memory per project is still small, the local feature-hashing ranking passes the evals, and a learned embedding would need an embedding provider behind the model gateway first. It stays behind `memory.recall`, so the swap does not touch callers.
+
+## Phase 5 backlog (next)
+- [ ] Deploy to AWS from the docs in under an hour (ECS or EKS, RDS, Temporal Cloud or a cluster with mTLS)
+- [ ] Signing keys in AWS KMS; Temporal payload key and service keys in a secrets manager, rotated
+- [ ] Audit anchors in S3 Object Lock
+- [ ] Shared rate limiter for several gateway replicas
+- [ ] Anomaly signals beyond denials: spend spikes, unusual tool sequences, per-agent thresholds
+- [ ] Notifications by email with retries
+- [ ] pgvector plus a learned embedding for memory recall, through the model gateway
+- [ ] External penetration test against the deployed stack
+- [ ] Two unrelated workloads running unchanged (v1.0 gate)

@@ -23,6 +23,12 @@ export function RunDetail({ api, runId, me }: { api: Api; runId: string; me: Me 
             {r.spent_usd.toFixed(4)} of ${r.budget_usd.toFixed(2)}
             {r.workflow_id && <> · workflow {r.workflow_id}</>}
           </p>
+          {r.result?.stop_reason === "anomaly" && (
+            <p className="notice">
+              Stopped by Interlock after repeated refused actions (anomaly-deny-burst). The agent&apos;s owner was
+              notified; see the decisions below.
+            </p>
+          )}
           {r.status === "waiting_approval" && (
             <p className="notice">
               Waiting for an approver. {mine ? "You cannot approve actions taken for you." : ""}{" "}

@@ -4,17 +4,18 @@ import { currentSession, oidc, signOut, devKeySession, type Session } from "./au
 import { Agents } from "./pages/Agents";
 import { Approvals } from "./pages/Approvals";
 import { Memory } from "./pages/Memory";
+import { Notifications } from "./pages/Notifications";
 import { AuditLog } from "./pages/AuditLog";
 import { Policies } from "./pages/Policies";
 import { RunDetail } from "./pages/RunDetail";
 import { Runs } from "./pages/Runs";
 
-type Route = { page: "runs" | "run" | "approvals" | "memory" | "audit" | "agents" | "policies"; id?: string };
+type Route = { page: "runs" | "run" | "approvals" | "memory" | "notifications" | "audit" | "agents" | "policies"; id?: string };
 
 function parse(hash: string): Route {
   const [page, id] = hash.replace(/^#\/?/, "").split("/");
   if (page === "run" && id) return { page: "run", id };
-  if (["approvals", "memory", "audit", "agents", "policies"].includes(page)) return { page: page as Route["page"] };
+  if (["approvals", "memory", "notifications", "audit", "agents", "policies"].includes(page)) return { page: page as Route["page"] };
   return { page: "runs" };
 }
 
@@ -57,6 +58,7 @@ export function App() {
     ["runs", "Runs"],
     ["approvals", "Approvals"],
     ["memory", "Memory"],
+    ["notifications", "Notifications"],
     ["audit", "Audit"],
     ["agents", "Agents"],
     ["policies", "Policies"],
@@ -85,6 +87,7 @@ export function App() {
         {route.page === "approvals" &&
           (isApprover ? <Approvals api={client} me={me} /> : <p>Approvals need the approver role.</p>)}
         {route.page === "memory" && <Memory api={client} me={me} />}
+        {route.page === "notifications" && <Notifications api={client} />}
         {route.page === "audit" && <AuditLog api={client} />}
         {route.page === "agents" && <Agents api={client} me={me} />}
         {route.page === "policies" && <Policies api={client} me={me} />}

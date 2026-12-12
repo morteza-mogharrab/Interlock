@@ -1,7 +1,7 @@
 # Compose reads .env from the compose file's directory by default; use the repo-root one.
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml $(if $(wildcard .env),--env-file .env,)
 
-.PHONY: help install lint typecheck test test-pg check up down logs demo demo0 demo2 demo3 restart-worker console agent token anchor verify-anchors data migrate clean
+.PHONY: help install lint typecheck test test-pg check up down logs demo demo0 demo2 demo3 demo4 up-gvisor notifications redteam evals restart-worker console agent token anchor verify-anchors data migrate clean
 
 help:            ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -30,6 +30,10 @@ up:              ## Build the image once, then start the stack
 	@echo "Console http://localhost:5173  Control plane http://localhost:8000/docs  Temporal UI http://localhost:8233  Grafana http://localhost:3000"
 	@echo "Sign in with: -H 'Authorization: Bearer dev-pm'   (see .env.example for the other dev keys)"
 
+up-gvisor:       ## Same stack, with the code, sql, worker and agent containers under gVisor (Linux, runsc)
+	$(COMPOSE) -f deploy/compose/docker-compose.gvisor.yml build migrate
+	$(COMPOSE) -f deploy/compose/docker-compose.gvisor.yml up -d
+
 down:            ## Stop the stack (keeps volumes)
 	$(COMPOSE) down
 
@@ -44,6 +48,18 @@ demo2:           ## Phase 2 demo: durable run, worker killed mid-run, approval, 
 
 demo3:           ## Phase 3 demo: specialist agents, memory review, delegation of authority
 	uv run python scripts/demo_phase3.py
+
+demo4:           ## Phase 4 demo: sandboxed code, a hijacked run stopped, notifications, evals
+	INTERLOCK_COMPOSE="$(COMPOSE)" uv run python scripts/demo_phase4.py
+
+redteam:         ## Run the red-team catalogue (OWASP ASI01 to ASI10) and write a report
+	uv run python scripts/redteam.py --require-all --report redteam-report.md
+
+evals:           ## Grade the status assessment against the synthetic data (stack must be up)
+	uv run python scripts/run_evals.py --out eval-report.json
+
+notifications:   ## Show the notifications the stack has sent (outbox mode)
+	$(COMPOSE) exec control-plane sh -c 'cat /app/.notifications/notifications.jsonl 2>/dev/null || echo none yet'
 
 restart-worker:  ## Kill the Temporal worker (SIGKILL) and start it again
 	$(COMPOSE) kill -s SIGKILL worker

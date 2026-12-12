@@ -32,7 +32,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 
-from interlock_core import audit
+from interlock_core import audit, content
 from interlock_core.config import Settings, get_settings
 from interlock_core.db import make_engine, make_session_factory, session_scope
 from interlock_core.keys import JwksVerifierKeys
@@ -83,6 +83,7 @@ PASSTHROUGH_METHODS = frozenset({"server/discover", "initialize", "ping"})
 FORWARD_HEADERS = ("content-type", "accept", "mcp-protocol-version", "mcp-method", "mcp-name")
 
 TRUST_META_KEY = "io.interlock/trust"
+FLAGS_META_KEY = "io.interlock/flags"
 SOURCE_META_KEY = "io.interlock/source"
 DECISION_META_KEY = "io.interlock/decision"
 
@@ -140,7 +141,7 @@ def create_app(
             if own_client:
                 await client.aclose()
 
-    app = FastAPI(title="Interlock gateway", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="Interlock gateway", version="0.9.0", lifespan=lifespan)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
@@ -197,8 +198,11 @@ async def handle_mcp(gw: GatewayState, server: str, request: Request) -> JSONRes
         return http_error(404, f"unknown tool server {server!r}")
 
     # 2. Request shape ------------------------------------------------------------
+    raw = await request.body()
+    if len(raw) > gw.settings.mcp_max_request_bytes:
+        return http_error(413, "request too large")
     try:
-        body = json.loads(await request.body())
+        body = json.loads(raw)
     except json.JSONDecodeError:
         return JSONResponse(_rpc_error(None, -32700, "parse error"), status_code=400)
     if not isinstance(body, dict) or body.get("jsonrpc") != "2.0" or "method" not in body:
@@ -532,12 +536,39 @@ async def _tools_call(
 
         response = await _forward(gw, upstream, request, body, caller)
         result = response.get("result")
+        size = len(json.dumps(response, default=str))
+        result_flags: list[str] = []
+        if size > gw.settings.tool_max_result_bytes:
+            # The call ran, but a result this large is not handed to a model (ASI08).
+            result_flags = ["result-too-large"]
+            response = {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": f"[Interlock] The tool result ({size} bytes) is larger "
+                            f"than the {gw.settings.tool_max_result_bytes}-byte limit and was "
+                            "withheld. Ask for less data.",
+                        }
+                    ],
+                    "isError": True,
+                    "resultType": "complete",
+                    "_meta": {},
+                },
+            }
+            result = response["result"]
+        elif isinstance(result, dict):
+            result_flags = content.injection_flags(content.result_text(result))
         if isinstance(result, dict):
             result_meta = result.setdefault("_meta", {})
             if isinstance(result_meta, dict):
                 result_meta[TRUST_META_KEY] = "untrusted"
                 result_meta[SOURCE_META_KEY] = full_name
                 result_meta[DECISION_META_KEY] = "allow"
+                if result_flags:
+                    result_meta[FLAGS_META_KEY] = result_flags
         if idem is not None and idem.record_id is not None:
             if response.get("error") is None:
                 effects.idem_finish(gw, idem.record_id, response)
@@ -556,6 +587,7 @@ async def _tools_call(
             detail={
                 "context": context,
                 "upstream_error": response.get("error") is not None,
+                **({"result_flags": result_flags} if result_flags else {}),
                 **({"idempotency_key": idem_key} if idem_key else {}),
                 **approval_detail,
             },

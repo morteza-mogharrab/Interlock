@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from interlock_core import audit
+from interlock_core import audit, notify
 from interlock_core.config import Settings
 from interlock_core.keys import JwksVerifierKeys, active_key, jwks
 from interlock_core.models import (
@@ -653,12 +653,7 @@ def approval_deciders(approval: Approval) -> set[str]:
     """Roles that may decide this approval (ADR 0016). Plain approvals: an approver or an
     admin. Delegation-of-authority approvals: the named role, plus the escalation role
     once escalated."""
-    request = approval.request or {}
-    role = str(request.get("approver_role") or "approver")
-    roles = {role, "admin"} if role == "approver" else {role}
-    if request.get("escalated"):
-        roles.add(str(request.get("escalate_to") or "admin"))
-    return roles
+    return notify.approval_deciders(approval.request or {})
 
 
 def follow_up_approval(s: Session, approval: Approval, step: str) -> dict[str, Any] | None:

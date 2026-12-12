@@ -26,8 +26,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from interlock_core import notify
 from interlock_core.db import session_scope
-from interlock_core.models import Approval, ToolCallRecord, utcnow
+from interlock_core.models import Approval, Run, ToolCallRecord, utcnow
 from interlock_gateway.common import GatewayState
 from interlock_gateway.registry import CallerContext
 
@@ -135,7 +136,30 @@ def find_or_create_approval(
         )
         s.add(approval)
         s.flush()
-        return str(approval.id)
+        run = s.get(Run, run_id)
+        to = notify.people_with_role(
+            s,
+            run.tenant_id if run else None,
+            caller.claims.project,
+            notify.approval_deciders(approval.request),
+            exclude=caller.claims.on_behalf_of,
+        )
+        note = notify.Notification(
+            kind="approval/requested",
+            tenant=caller.claims.tenant,
+            to=to,
+            subject=f"Approval needed: {tool} on {caller.claims.project}",
+            link=f"{gw.settings.console_url}/#/approvals",
+            facts={
+                "agent": caller.agent.slug,
+                "on behalf of": caller.claims.on_behalf_of,
+                "decided by": (routing or {}).get("approver_role", "approver"),
+                "approval": str(approval.id),
+            },
+        )
+        approval_id = str(approval.id)
+    notify.send(gw.settings, note)
+    return approval_id
 
 
 def consume_grant(

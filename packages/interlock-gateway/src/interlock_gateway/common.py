@@ -13,7 +13,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, sessionmaker
 
-from interlock_core import audit
+from interlock_core import anomaly, audit, notify
 from interlock_core.config import Settings
 from interlock_core.db import session_scope
 from interlock_core.policy import Decision
@@ -153,4 +153,59 @@ def record_audit(
                 trace_id=current_trace_id(),
             ),
         )
-        return str(event.id)
+        event_id = str(event.id)
+        stopped = None
+        if decision.effect.value == "deny" and c.run_id:
+            stopped = anomaly.check_run(s, gw.settings, c.tenant, c.run_id)
+    if stopped is not None:
+        if stopped.stopped_runs or stopped.agent_suspended:
+            # The stop is committed; drop cached callers now so the very next call is
+            # refused here instead of up to caller_cache_seconds later (ADR 0019).
+            forget_callers(
+                gw,
+                set(stopped.stopped_runs),
+                c.agent_id if stopped.agent_suspended else None,
+            )
+        notify_anomaly(gw.settings, c.tenant, c.run_id, stopped)
+    return event_id
+
+
+def forget_callers(gw: GatewayState, run_ids: set[str], agent_id: str | None = None) -> None:
+    """Evict cached callers for these runs (and, if given, every run of this agent)."""
+    with gw.callers_lock:
+        for key, (_, cached) in list(gw.callers.items()):
+            claims = cached.claims
+            if claims.run_id in run_ids or (agent_id is not None and claims.agent_id == agent_id):
+                del gw.callers[key]
+
+
+def notify_anomaly(settings: Settings, tenant: str, run_id: str, out: anomaly.Outcome) -> None:
+    """Tell the agent's owner that a run was stopped (and the agent flagged)."""
+    to = [out.owner] if out.owner else []
+    notify.send(
+        settings,
+        notify.Notification(
+            kind="run/auto-stop",
+            tenant=tenant,
+            to=to,
+            subject=f"Run stopped after {out.denials} refused actions: {out.agent_slug}",
+            link=f"{settings.console_url}/#/run/{run_id}",
+            facts={"runs stopped": len(out.stopped_runs), "agent": out.agent_slug},
+        ),
+    )
+    if out.agent_flagged:
+        notify.send(
+            settings,
+            notify.Notification(
+                kind="agent/anomaly",
+                tenant=tenant,
+                to=to,
+                subject=(
+                    f"Agent {out.agent_slug} "
+                    + ("suspended" if out.agent_suspended else "needs a look")
+                    + ": repeated runs stopped for refused actions"
+                ),
+                link=f"{settings.console_url}/#/agents",
+                facts={"suspended": out.agent_suspended},
+            ),
+        )

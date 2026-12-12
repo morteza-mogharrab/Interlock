@@ -34,6 +34,14 @@ changing code. These rules are not optional.
   approval policies (ADR 0016). Never hard-code approval thresholds in Python.
 - Specialists are child runs created through `service.delegate_run` (ADR 0017): never
   give a child a tool its parent does not hold.
+- Model-written code runs only through the `code/run_python` tool and its sandbox
+  (ADR 0020). Never `exec`, `eval` or shell out with agent-supplied text anywhere else,
+  and never give the `code` container a network with a route out or any secret.
+- Notifications carry a subject, a console link and non-sensitive facts only (ADR 0018,
+  ADR 0019): never tool arguments, results, amounts from arguments, or tokens. Delivery
+  is best effort and must never block or fail the action that triggered it.
+- Every new control ships with a red-team case in `evals/redteam/cases.yaml` that points
+  at the test performing the attack (ADR 0021). `make redteam` must stay at 100 %.
 
 ## Conventions
 - Python 3.12+, typed (`mypy --strict` passes), Ruff for lint and format, line length 100.
@@ -42,13 +50,14 @@ changing code. These rules are not optional.
   review the migration by hand. Migrations must downgrade cleanly.
 - Tests: unit tests next to the area (`tests/test_<area>.py`); anything crossing HTTP
   boundaries goes in `tests/test_e2e.py`; anything needing a real Temporal server goes in
-  `tests/test_durable.py` or `tests/test_assessment.py` (set `TEMPORAL_CLI_PATH` or put
+  `tests/test_durable.py`, `tests/test_assessment.py` or `tests/test_phase4_durable.py` (set `TEMPORAL_CLI_PATH` or put
   `temporal` on PATH).
 - Console: `console/` (React + TypeScript + Vite). `npm run build` must pass.
 
 ## Before you say you are done
 ```bash
 make check            # ruff, mypy, pytest
+make redteam          # every red-team case must hold
 ```
 Report the result honestly, including failures. Update the relevant ADR if a decision
 changed, and `docs/threat-model.md` if a control changed.

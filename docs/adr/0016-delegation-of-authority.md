@@ -39,7 +39,8 @@ approval that sits for days must not silently block a run or be forgotten.
 
 ## Consequences
 DoA thresholds are reviewable text with tests (`tests/test_doa.py`) instead of code.
-Reminders are audit rows and inbox counters; delivering them by email or chat is a
-notification adapter for Phase 4. Escalating to `admin` means a platform admin can
+Reminders are audit rows and inbox counters, and since Phase 4 also notifications
+(`interlock_core.notify`: outbox or Slack-compatible webhook) to exactly the roles that
+may decide, with no tool arguments in the message. New approvals notify the same way. Escalating to `admin` means a platform admin can
 decide a stale large approval; organisations that do not want that set `@escalate_to`
 to another business role.

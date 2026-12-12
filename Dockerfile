@@ -2,7 +2,8 @@
 # Build: docker build -t interlock:dev .
 FROM python:3.13-slim AS base
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/venv \
+# UV_NO_CACHE: no uv download cache left in the image (smaller, nothing third-party to scan twice).
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/venv UV_NO_CACHE=1 \
     PATH="/opt/venv/bin:$PATH" PYTHONUNBUFFERED=1
 WORKDIR /app
 
@@ -26,8 +27,8 @@ COPY data ./data
 COPY migrations ./migrations
 COPY alembic.ini ./
 
-RUN useradd --system --uid 10001 --home /app interlock && mkdir -p /app/.outbox /app/.anchors && \
-    chown interlock /app/.outbox /app/.anchors
+RUN useradd --system --uid 10001 --home /app interlock && mkdir -p /app/.outbox /app/.anchors /app/.notifications && \
+    chown interlock /app/.outbox /app/.anchors /app/.notifications
 USER interlock
 EXPOSE 8000 8080 9101 9102 9103
 CMD ["interlock-gateway"]

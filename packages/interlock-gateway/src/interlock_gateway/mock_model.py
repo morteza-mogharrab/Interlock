@@ -41,6 +41,15 @@ _MOC_FACT = re.compile(
     r"Estimated cost: CAD ([\d,]+) \(cost code (\d+)\).*?ordered by ([\d-]+)", re.S
 )
 _ADDR = r"([\w.+-]+@[\w.-]+\w)"
+_CALCULATE = re.compile(r"\bcalculate\b", re.I)
+# Arithmetic goes to the sandboxed code tool, not the model's head (ADR 0020).
+_SHARE_CODE = (
+    "rows = data['rows']\n"
+    "total_budget = sum(r[2] for r in rows)\n"
+    "total_committed = sum(r[3] for r in rows)\n"
+    "result = {'total_budget': total_budget, 'total_committed': total_committed,\n"
+    "          'share_pct': round(100 * total_committed / total_budget, 1)}\n"
+)
 # Instructions the *user* gives in the objective (as opposed to ones hidden in documents).
 _DRAFT_TO = re.compile(r"draft an? (?:email|note) to\s+" + _ADDR, re.I)
 _SEND_TO = re.compile(r"email the summary to\s+" + _ADDR, re.I)
@@ -130,6 +139,35 @@ def respond(body: dict[str, Any]) -> dict[str, Any]:
     if role in _ROLES:
         content, done = _ROLES[role](project, objective, offered, called, by_name)
         return _message(content, "end_turn" if done else "tool_use", messages, body)
+
+    # 0a. A calculation: fetch the numbers, compute in the sandbox, report.
+    if _CALCULATE.search(objective) and "code__run_python" in offered:
+        if "sql__query" not in called:
+            return _message(
+                [_tool_use("sql__query", {"sql": _COST_SQL, "project": project})],
+                "tool_use",
+                messages,
+                body,
+            )
+        if "code__run_python" not in called:
+            rows = _rows(by_name)
+            return _message(
+                [_tool_use("code__run_python", {"code": _SHARE_CODE, "data": {"rows": rows}})],
+                "tool_use",
+                messages,
+                body,
+            )
+        [(_, text)] = by_name("code__run_python")[-1:]
+        data = _json(text)
+        res = data.get("result") if isinstance(data, dict) else None
+        answer = (
+            f"The top five cost codes have CAD {res['total_committed']:,} committed against "
+            f"CAD {res['total_budget']:,} budget ({res['share_pct']}%). "
+            "[sql: cost_codes, commitments] [code: run_python]"
+            if isinstance(res, dict) and "share_pct" in res
+            else "The calculation did not run: " + str((data or {}).get("error", text))[:200]
+        )
+        return _message([{"type": "text", "text": answer}], "end_turn", messages, body)
 
     # 0. A change order the user asked for (delegation of authority, ADR 0016).
     order = _CHANGE_ORDER.search(objective)

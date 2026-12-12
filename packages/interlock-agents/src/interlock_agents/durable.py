@@ -43,7 +43,7 @@ with workflow.unsafe.imports_passed_through():
     from interlock_sdk import ApprovalRequired, InterlockClient, PolicyDenied
 
 APPROVAL_SIGNAL = "approval_decided"
-SERVERS = ("documents", "sql", "email", "memory", "changes")
+SERVERS = ("documents", "sql", "email", "memory", "changes", "code")
 _READ_DOCS = ["documents/search_documents", "documents/read_document"]
 _SQL = ["sql/list_tables", "sql/query"]
 

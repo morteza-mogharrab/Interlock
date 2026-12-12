@@ -160,8 +160,11 @@ async def handle_messages(gw: GatewayState, request: Request) -> JSONResponse:
             "authentication_error" if exc.status == 401 else "permission_error",
             exc.message,
         )
+    raw = await request.body()
+    if len(raw) > gw.settings.model_max_request_bytes:
+        return _error(413, "request_too_large", "request too large")
     try:
-        body = json.loads(await request.body())
+        body = json.loads(raw)
     except json.JSONDecodeError:
         return _error(400, "invalid_request_error", "body must be JSON")
     if not isinstance(body, dict):

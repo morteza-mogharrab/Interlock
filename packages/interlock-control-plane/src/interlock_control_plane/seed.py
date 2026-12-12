@@ -137,6 +137,7 @@ AGENTS = [
             "email/send_email",
             "memory/recall",
             "changes/submit_change_order",
+            "code/run_python",
         ],
         allowed_projects=["AURORA", "BOREALIS"],
         config={"models": _MODELS, "may_delegate_to": ["cost-analyst"], "effort": "high"},

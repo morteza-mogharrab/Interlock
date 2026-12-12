@@ -24,3 +24,10 @@ browser zoom 110 %, and keep a terminal on the right third of the screen.
 
 Before recording: `make down && make up` for a clean ledger, then run steps 2 to 9 once
 off camera to warm the image cache, and `make down && make up` again.
+
+**Phase 4 coda (optional, 30 seconds).** After shot 14: run `make demo4` in the terminal
+and stop on "run is now cancelled (stop reason: anomaly)", then show the Notifications
+page as `dev-admin` ("Run stopped after 6 refused actions") and end on `make redteam`
+("62 of 62 held"). Voice-over: "A hijacked agent that keeps trying is stopped, and its
+owner is told. Every attack in the OWASP agentic top ten has a test, and they all run on
+every change."

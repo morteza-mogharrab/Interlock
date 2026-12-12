@@ -1,4 +1,4 @@
-# Data model (migrations 0001 to 0003)
+# Data model (migrations 0001 to 0004)
 
 ```
 tenant ─┬─ project
@@ -35,6 +35,11 @@ audit_event                (append-only, hash-chained; no foreign keys on purpos
 | `signing_key` | Run-token keys | Rotated with `interlock-admin rotate-key`; old keys stay published |
 | `memory_item` | Scoped memory | Every agent proposal starts `quarantined`; recall returns only `active`; `author`, `reviewed_by`, `reviewed_at`, `flags`, `embedding` (256-d feature hash, JSON) and `content_sha256` for de-duplication added in migration 0004 (ADR 0011) |
 | `audit_event` | Tamper-evident record | Text columns, not foreign keys, so audit survives deletes elsewhere (ADR 0007) |
+
+Phase 4 adds no tables or columns. Anomaly stops are recorded in `audit_event`
+(`run/auto-stop`, `agent/anomaly`) and in `run.result.stop_reason`; tool-result flags in
+`audit_event.detail.result_flags`; notifications live in the outbox file or the webhook
+receiver, not in the database, so a delivery problem never touches a transaction.
 
 Models are in `packages/interlock-core/src/interlock_core/models.py`. They run on
 PostgreSQL in production and SQLite in fast tests; PostgreSQL-only features (advisory
