@@ -9,3 +9,6 @@ AURORA,4000,Construction - civil & foundations,2250000
 AURORA,4100,Construction - mechanical installation,3900000
 AURORA,4200,Construction - electrical installation,1600000
 AURORA,9000,Contingency,1500000
+BOREALIS,5000,Pipeline - mainline construction,9800000
+BOREALIS,5100,Pipeline - river crossings (HDD),4100000
+BOREALIS,9000,Contingency,1200000

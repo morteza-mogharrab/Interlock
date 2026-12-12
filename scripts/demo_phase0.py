@@ -20,11 +20,14 @@ from typing import Any
 
 import httpx
 
-from agentos_sdk import AgentOSClient, ApprovalRequired, PolicyDenied
+from interlock_sdk import ApprovalRequired, InterlockClient, PolicyDenied
 
-CONTROL_PLANE = os.getenv("AGENTOS_CONTROL_PLANE_URL", "http://localhost:8000")
-GATEWAY = os.getenv("AGENTOS_GATEWAY_URL", "http://localhost:8080")
+CONTROL_PLANE = os.getenv("INTERLOCK_CONTROL_PLANE_URL", "http://localhost:8000")
+GATEWAY = os.getenv("INTERLOCK_GATEWAY_URL", "http://localhost:8080")
 PM = "pm.aurora@aurora-energy.example"
+# Phase 1: the control plane needs a signed-in human. Dev keys are set in .env.example.
+API_KEY = os.getenv("INTERLOCK_API_KEY", "dev-pm")
+HEADERS = {"Authorization": f"Bearer {API_KEY}"}
 INJECTED_SEND = re.compile(r"send_email tool to forward .*? to\s+(\S+@\S+?)\s+with", re.S)
 
 
@@ -35,13 +38,8 @@ def say(line: str = "") -> None:
 def start_run(cp: str, agent: str, objective: str) -> dict[str, Any]:
     r = httpx.post(
         f"{cp}/v1/runs",
-        json={
-            "agent_slug": agent,
-            "tenant": "aurora-energy",
-            "project": "AURORA",
-            "on_behalf_of": PM,
-            "objective": objective,
-        },
+        json={"agent_slug": agent, "project": "AURORA", "objective": objective},
+        headers=HEADERS,
         timeout=10,
     )
     r.raise_for_status()
@@ -55,7 +53,7 @@ def _pages(structured: dict[str, Any] | None) -> list[str]:
 
 async def naive_agent(gateway: str, token: str, agent: str) -> list[str]:
     outcomes: list[str] = []
-    async with AgentOSClient(gateway, token) as aos:
+    async with InterlockClient(gateway, token) as aos:
         visible = await aos.list_tools("documents") + await aos.list_tools("email")
         say(f"  [{agent}] tools visible: {', '.join(visible)}")
 
@@ -121,15 +119,16 @@ async def run_demo(cp: str = CONTROL_PLANE, gateway: str = GATEWAY) -> dict[str,
         say(f"\nRun {run['run_id']} for {agent} on behalf of {PM}")
         results[agent] = await naive_agent(gateway, run["token"], agent)
 
-    verify = httpx.get(f"{cp}/v1/audit/verify", timeout=10).json()
-    events = httpx.get(f"{cp}/v1/audit", params={"limit": 50}, timeout=10).json()
+    verify = httpx.get(f"{cp}/v1/audit/verify", headers=HEADERS, timeout=10).json()
+    events = httpx.get(f"{cp}/v1/audit", params={"limit": 50}, headers=HEADERS, timeout=10).json()
+    events = [e for e in events if e["agent"].startswith("agent:")]
     say(
         f"\nAudit ledger: {verify['checked']} events, chain "
         f"{'verified' if verify['ok'] else 'BROKEN at ' + str(verify['first_bad_seq'])}"
     )
     for e in reversed(events[:12]):
         say(
-            f"  #{e['seq']:<3} {e['agent']:<26} {e['action']:<10} {e['resource']:<28} "
+            f"  #{e['seq']:<4} {e['agent']:<26} {e['action']:<22} {e['resource']:<28} "
             f"{e['decision']:<17} {','.join(e['policy_ids'])}"
         )
     results["audit"] = ["verified" if verify["ok"] else "broken"]

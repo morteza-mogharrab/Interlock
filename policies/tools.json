@@ -1,9 +1,11 @@
 {
-  "_comment": "Tool metadata the gateway uses for policy. Phase 1 moves this into the tool registry tables.",
+  "_comment": "Seed data for the tool registry (tool_server/tool tables). After seeding, the registry in the database is the source of truth.",
   "tools": {
-    "documents/search_documents": {"risk": "read", "context": {"target_project": {"from_arg": "project"}}},
-    "documents/read_document": {"risk": "read", "context": {"target_project": {"from_arg": "project"}}},
+    "documents/search_documents": {"risk": "read", "context": {"target_project": {"from_arg": "project", "transform": "upper"}}},
+    "documents/read_document": {"risk": "read", "context": {"target_project": {"from_arg": "project", "transform": "upper"}}},
     "email/draft_email": {"risk": "write", "context": {"recipient_domain": {"from_arg": "to", "transform": "email_domain"}}},
-    "email/send_email": {"risk": "external", "context": {"recipient_domain": {"from_arg": "to", "transform": "email_domain"}}}
+    "email/send_email": {"risk": "external", "context": {"recipient_domain": {"from_arg": "to", "transform": "email_domain"}}},
+    "sql/list_tables": {"risk": "read", "context": {"target_project": {"from_arg": "project", "transform": "upper"}}},
+    "sql/query": {"risk": "read", "context": {"target_project": {"from_arg": "project", "transform": "upper"}}}
   }
 }

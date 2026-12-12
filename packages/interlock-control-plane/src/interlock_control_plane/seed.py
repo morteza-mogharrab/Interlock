@@ -1,0 +1,208 @@
+"""Seed the synthetic Aurora Energy tenant: projects, people, tools, policies and agents.
+
+Idempotent: safe to run on every ``make up``. If an agent's seeded definition changes, a
+new immutable version is added rather than editing the old one.
+``python -m interlock_control_plane.seed``
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from interlock_control_plane import service
+from interlock_core.config import Settings, get_settings
+from interlock_core.db import make_engine, make_session_factory, session_scope
+from interlock_core.keys import active_key
+
+TENANT = "aurora-energy"
+DOMAIN = "aurora-energy.example"
+
+
+@dataclass(frozen=True)
+class UserSpec:
+    email: str
+    display_name: str
+    roles: list[str]
+    projects: list[str]
+    disciplines: list[str]
+
+
+USERS = [
+    UserSpec(
+        f"admin@{DOMAIN}",
+        "Platform admin",
+        ["admin", "approver"],
+        ["AURORA", "BOREALIS"],
+        ["project_controls"],
+    ),
+    # Project manager on Aurora: starts runs, can see cost data.
+    UserSpec(
+        f"pm.aurora@{DOMAIN}",
+        "Dana Whitford (PM, Aurora)",
+        ["operator", "approver"],
+        ["AURORA"],
+        ["project_controls"],
+    ),
+    # Project controls lead: approves outbound actions for Aurora runs.
+    UserSpec(
+        f"controls.lead@{DOMAIN}",
+        "Priya Natarajan (Project Controls Lead)",
+        ["approver", "viewer"],
+        ["AURORA"],
+        ["project_controls"],
+    ),
+    # Field engineer on Aurora: may use agents, may not see commercial data.
+    UserSpec(
+        f"field.engineer@{DOMAIN}",
+        "Sam Okafor (Field Engineer)",
+        ["operator"],
+        ["AURORA"],
+        ["engineering"],
+    ),
+    UserSpec(
+        f"pm.borealis@{DOMAIN}",
+        "Lee Martel (PM, Borealis)",
+        ["operator", "approver"],
+        ["BOREALIS"],
+        ["project_controls"],
+    ),
+]
+
+
+@dataclass(frozen=True)
+class AgentSpec:
+    slug: str
+    display_name: str
+    description: str
+    owner: str
+    sponsor: str
+    allowed_tools: list[str]
+    allowed_projects: list[str]
+    config: dict[str, Any] = field(default_factory=dict)
+    model: str = "claude-opus-5-5"
+
+
+_OWNER = f"platform@{DOMAIN}"
+_SPONSOR = f"pm.aurora@{DOMAIN}"
+_READ_DOCS = ["documents/search_documents", "documents/read_document"]
+_SQL = ["sql/list_tables", "sql/query"]
+_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "interlock-mock"]
+
+AGENTS = [
+    AgentSpec(
+        slug="document-agent",
+        display_name="Document agent",
+        description="Reads project documents and drafts internal summaries.",
+        owner=_OWNER,
+        sponsor=_SPONSOR,
+        allowed_tools=[*_READ_DOCS, "email/draft_email"],
+        allowed_projects=["AURORA"],
+        config={"models": _MODELS},
+    ),
+    AgentSpec(
+        slug="coordinator-agent",
+        display_name="Coordinator agent",
+        description="Plans work and may send internal email, subject to approval.",
+        owner=_OWNER,
+        sponsor=_SPONSOR,
+        allowed_tools=[*_READ_DOCS, "email/draft_email", "email/send_email"],
+        allowed_projects=["AURORA"],
+        config={"models": _MODELS},
+    ),
+    AgentSpec(
+        slug="project-analyst",
+        display_name="Project analyst (LLM reference agent)",
+        description="Answers project questions from documents and cost data, with citations.",
+        owner=_OWNER,
+        sponsor=_SPONSOR,
+        allowed_tools=[*_READ_DOCS, *_SQL, "email/draft_email", "email/send_email"],
+        allowed_projects=["AURORA", "BOREALIS"],
+        config={"models": _MODELS, "may_delegate_to": ["cost-analyst"], "effort": "high"},
+    ),
+    AgentSpec(
+        slug="cost-analyst",
+        display_name="Cost analyst (sub-agent)",
+        description="Read-only cost queries, reached only through delegation.",
+        owner=_OWNER,
+        sponsor=_SPONSOR,
+        allowed_tools=_SQL,
+        allowed_projects=["AURORA", "BOREALIS"],
+        config={"models": _MODELS},
+    ),
+]
+
+
+def _ensure_agent(s: Session, tenant: Any, spec: AgentSpec) -> None:
+    try:
+        agent = service.get_agent(s, tenant, spec.slug)
+    except service.NotFound:
+        agent = service.create_agent(
+            s,
+            tenant,
+            slug=spec.slug,
+            display_name=spec.display_name,
+            owner=spec.owner,
+            sponsor=spec.sponsor,
+            description=spec.description,
+        )
+    latest = service.latest_version(s, agent)
+    wanted = (sorted(set(spec.allowed_tools)), sorted(set(spec.allowed_projects)), spec.config)
+    if (
+        latest is None
+        or (
+            list(latest.allowed_tools),
+            list(latest.allowed_projects),
+            dict(latest.config or {}),
+        )
+        != wanted
+    ):
+        service.add_version(
+            s,
+            agent,
+            model=spec.model,
+            allowed_tools=spec.allowed_tools,
+            allowed_projects=spec.allowed_projects,
+            config=spec.config,
+        )
+
+
+def seed(s: Session, settings: Settings | None = None) -> None:
+    settings = settings or get_settings()
+    tenant = service.get_or_create_tenant(s, TENANT, "Aurora Energy (synthetic)")
+    service.get_or_create_project(s, tenant, "AURORA", "Project Aurora gas plant (synthetic)")
+    service.get_or_create_project(s, tenant, "BOREALIS", "Project Borealis pipeline (synthetic)")
+    for u in USERS:
+        service.upsert_user(
+            s,
+            tenant,
+            email=u.email,
+            display_name=u.display_name,
+            roles=u.roles,
+            projects=u.projects,
+            disciplines=u.disciplines,
+        )
+    policy_dir = Path(settings.policy_dir)
+    service.seed_tools(s, settings.seed_tool_server_map(), policy_dir / "tools.json")
+    service.seed_policies(s, tenant, str(policy_dir), author="seed")
+    for spec in AGENTS:
+        _ensure_agent(s, tenant, spec)
+    active_key(s)
+
+
+def main() -> None:
+    settings = get_settings()
+    factory = make_session_factory(make_engine(settings.database_url))
+    with session_scope(factory) as s:
+        seed(s, settings)
+    print(
+        f"Seeded tenant {TENANT!r}: projects AURORA, BOREALIS; {len(USERS)} users; "
+        f"{len(AGENTS)} agents; tool servers {sorted(settings.seed_tool_server_map())}."
+    )
+
+
+if __name__ == "__main__":
+    main()

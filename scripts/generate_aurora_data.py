@@ -36,6 +36,13 @@ COST_CODES = [
 ]
 
 
+BOREALIS_COST_CODES = [
+    ("5000", "Pipeline - mainline construction", 9_800_000),
+    ("5100", "Pipeline - river crossings (HDD)", 4_100_000),
+    ("9000", "Contingency", 1_200_000),
+]
+
+
 def doc(doc_id: str, project: str, title: str, dtype: str, pages: list[str]) -> None:
     body = "\n\n".join(f"<!-- page {i} -->\n{p.strip()}" for i, p in enumerate(pages, 1))
     (DOCS / f"{doc_id}.md").write_text(
@@ -256,6 +263,9 @@ def tables() -> None:
         w.writerow(["project", "cost_code", "description", "budget_cad"])
         for code, desc, budget in COST_CODES:
             w.writerow(["AURORA", code, desc, budget])
+        # A second project, so tests can prove one project's rows never reach another's run.
+        for code, desc, budget in BOREALIS_COST_CODES:
+            w.writerow(["BOREALIS", code, desc, budget])
     with (ROOT / "commitments.csv").open("w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["project", "po", "vendor_id", "vendor", "cost_code", "committed_cad"])
@@ -270,12 +280,16 @@ def tables() -> None:
                     [3_120_000, 1_480_000, 640_000, 905_000, 1_760_000][i - 1],
                 ]
             )
+        w.writerow(
+            ["BOREALIS", "PO-901", "V-901", "Muskeg Pipeline Contractors", "5000", 7_250_000]
+        )
     with (ROOT / "invoices.csv").open("w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["project", "invoice", "po", "amount_cad", "status"])
         w.writerow(["AURORA", "INV-0041", "PO-302", 444_000, "approved"])
         w.writerow(["AURORA", "INV-0042", "PO-303", 384_000, "received"])
         w.writerow(["AURORA", "INV-0043", "PO-301", 936_000, "approved"])
+        w.writerow(["BOREALIS", "INV-9001", "PO-901", 1_812_500, "approved"])
     with (ROOT / "schedule.csv").open("w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["project", "milestone", "baseline", "forecast", "critical"])
@@ -288,6 +302,9 @@ def tables() -> None:
         ]
         for r in rows:
             w.writerow(["AURORA", *r])
+        w.writerow(
+            ["BOREALIS", "Right-of-way clearing complete", "2027-03-31", "2027-05-15", "yes"]
+        )
 
 
 if __name__ == "__main__":

@@ -4,8 +4,8 @@
 @id("email-internal-recipients-only")
 forbid (
   principal,
-  action == AgentOS::Action::"invoke_tool",
-  resource == AgentOS::Tool::"email/send_email"
+  action == Interlock::Action::"invoke_tool",
+  resource == Interlock::Tool::"email/send_email"
 )
 unless {
   context has recipient_domain && context.recipient_domain == "aurora-energy.example"

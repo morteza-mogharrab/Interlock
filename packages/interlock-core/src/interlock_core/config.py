@@ -1,0 +1,97 @@
+"""Service configuration, read from environment variables prefixed with ``INTERLOCK_``."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# USD per million tokens: (input, output, cache read). Source: Anthropic price list,
+# cached 2026-11-03. Override with INTERLOCK_MODEL_PRICES as JSON if prices change.
+DEFAULT_MODEL_PRICES: dict[str, tuple[float, float, float]] = {
+    "claude-opus-5-5": (4.0, 20.0, 0.20),
+    "claude-sonnet-5-5": (2.0, 10.0, 0.10),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),
+    "interlock-mock": (0.0, 0.0, 0.0),
+}
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="INTERLOCK_", env_file=".env", extra="ignore")
+
+    environment: str = "dev"
+    database_url: str = "postgresql+psycopg://interlock:interlock@localhost:5432/interlock"
+
+    # --- Run tokens (ADR 0005) -------------------------------------------------------
+    # The control plane signs run tokens with RS256 keys kept in the `signing_key` table and
+    # publishes them at /.well-known/jwks.json. The gateway verifies against that JWKS.
+    token_issuer: str = "interlock-control-plane"
+    token_audience: str = "interlock-gateway"
+    token_ttl_seconds: int = 900
+    jwks_url: str = "http://localhost:8000/.well-known/jwks.json"
+    jwks_cache_seconds: int = 300
+
+    # --- Human sign-in on the control plane (ADR 0014) --------------------------------
+    # OIDC (Keycloak or Entra ID). Leave oidc_jwks_url empty to disable.
+    oidc_issuer: str = ""
+    oidc_audience: str = "interlock-control-plane"
+    oidc_jwks_url: str = ""
+    # Development only: "key:email,key2:email2". Each key signs in as that registered user.
+    dev_api_keys: str = ""
+
+    # --- Policy and tools --------------------------------------------------------------
+    policy_dir: str = "policies"  # schema always comes from here; policies seed the table
+    policy_reload_seconds: float = 5.0
+    # Trust-on-first-use for tool manifests. Dev convenience; set false in production.
+    tool_manifest_tofu: bool = True
+    # Gateway refreshes its view of tool servers/tools from the registry this often.
+    registry_refresh_seconds: float = 5.0
+    # Re-fetch each tool server's manifest (tools/list) at most this often.
+    manifest_ttl_seconds: float = 60.0
+    # Used only by the seed command to populate the tool registry: "name=url,...".
+    seed_tool_servers: str = (
+        "documents=http://localhost:9101/mcp,email=http://localhost:9102/mcp,"
+        "sql=http://localhost:9103/mcp"
+    )
+
+    # --- Model gateway (ADR 0012) ------------------------------------------------------
+    # "anthropic" uses the official SDK (credentials from ANTHROPIC_API_KEY or an
+    # `ant auth login` profile). "mock" serves the scripted offline model for demos/tests.
+    model_provider: str = "anthropic"
+    model_prices_json: str = ""
+    model_timeout_seconds: float = 600.0
+
+    # --- Audit anchoring (ADR 0007) ----------------------------------------------------
+    anchor_dir: str = ".anchors"
+
+    otel_service_name: str = "interlock"
+
+    def dev_api_key_map(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for item in filter(None, (s.strip() for s in self.dev_api_keys.split(","))):
+            key, _, email = item.partition(":")
+            if key and email:
+                out[key] = email
+        return out
+
+    def seed_tool_server_map(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for item in filter(None, (s.strip() for s in self.seed_tool_servers.split(","))):
+            name, _, url = item.partition("=")
+            if name and url:
+                out[name.strip()] = url.strip()
+        return out
+
+    def model_prices(self) -> dict[str, tuple[float, float, float]]:
+        prices = dict(DEFAULT_MODEL_PRICES)
+        if self.model_prices_json:
+            import json
+
+            for model, triple in json.loads(self.model_prices_json).items():
+                prices[model] = (float(triple[0]), float(triple[1]), float(triple[2]))
+        return prices
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,6 +1,6 @@
 # Security
 
-AgentOS is pre-release software. Phase 0 is a development stack: run tokens use a shared
+Interlock is pre-release software. Phase 0 is a development stack: run tokens use a shared
 HS256 secret, the control plane API is unauthenticated, and published ports bind to
 localhost. Do not expose it to a network or use it with real data.
 

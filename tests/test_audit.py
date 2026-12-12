@@ -4,9 +4,9 @@ import itertools
 
 from sqlalchemy import select, text
 
-from agentos_core import audit
-from agentos_core.db import session_scope
-from agentos_core.models import AuditEvent
+from interlock_core import audit
+from interlock_core.db import session_scope
+from interlock_core.models import AuditEvent
 
 
 def _rec(i: int) -> audit.AuditRecord:

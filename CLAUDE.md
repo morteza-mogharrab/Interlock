@@ -1,4 +1,4 @@
-# Instructions for coding agents working on AgentOS
+# Instructions for coding agents working on Interlock
 
 Read `README.md`, `docs/architecture.md` and the ADR for the area you touch before
 changing code. These rules are not optional.
@@ -9,15 +9,21 @@ changing code. These rules are not optional.
 - Deny by default. New MCP methods, tools or argument attributes are refused until a
   policy and a test cover them.
 - Never put secrets, raw tool arguments or results into logs, span attributes or audit
-  rows. Hash them (`agentos_core.audit.sha256_json`).
+  rows. Hash them (`interlock_core.audit.sha256_json`).
 - `audit_event` is append-only. Never write UPDATE or DELETE against it.
 - Every Cedar policy has a unique `@id`. Policy changes ship with tests in
   `tests/test_policy.py`.
+- Agents never hold provider keys or tool credentials. Model calls go through the model
+  gateway (ADR 0012); never give an agent container `ANTHROPIC_API_KEY`.
+- Never store prompts or completions; the model gateway records hashes and counts only.
+- New tools are registered in the `tool` table (seed: `policies/tools.json`) with a
+  `context_map` for every argument a policy needs (ADR 0013).
+- `on_behalf_of` always comes from the signed-in human, never from a request body.
 - Data is synthetic. Never add real company, customer or employee data.
 
 ## Conventions
 - Python 3.12+, typed (`mypy --strict` passes), Ruff for lint and format, line length 100.
-- Packages live in `packages/*/src/<name>`; shared code goes in `agentos-core`.
+- Packages live in `packages/*/src/<name>`; shared code goes in `interlock-core`.
 - Database changes: edit `models.py`, then `uv run alembic revision --autogenerate`, then
   review the migration by hand. Migrations must downgrade cleanly.
 - Tests: unit tests next to the area (`tests/test_<area>.py`); anything crossing HTTP

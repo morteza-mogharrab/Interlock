@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class AgentCreate(BaseModel):
+    tenant: str = Field(examples=["aurora-energy"])
+    slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,62}$", examples=["document-agent"])
+    display_name: str
+    description: str = ""
+    owner: str
+    sponsor: str
+
+
+class AgentVersionCreate(BaseModel):
+    model: str = ""
+    allowed_tools: list[str] = Field(default_factory=list, examples=[["documents/read_document"]])
+    allowed_projects: list[str] = Field(default_factory=list, examples=[["AURORA"]])
+    models: list[str] = Field(default_factory=list, examples=[["claude-opus-5-5"]])
+    may_delegate_to: list[str] = Field(default_factory=list)
+
+
+class AgentVersionOut(BaseModel):
+    version: int
+    model: str
+    allowed_tools: list[str]
+    allowed_projects: list[str]
+    models: list[str] = Field(default_factory=list)
+    may_delegate_to: list[str] = Field(default_factory=list)
+
+
+class AgentOut(BaseModel):
+    id: uuid.UUID
+    tenant: str
+    slug: str
+    display_name: str
+    owner: str
+    sponsor: str
+    status: str
+    versions: list[AgentVersionOut]
+
+
+class RunCreate(BaseModel):
+    agent_slug: str
+    tenant: str | None = None  # the signed-in user's tenant if omitted
+    version: int | None = None  # latest if omitted
+    project: str
+    # Always the signed-in user. Accepted only so older clients keep working; must match.
+    on_behalf_of: str | None = None
+    objective: str
+    budget_usd: float = Field(default=1.0, gt=0, le=100)
+
+
+class RunOut(BaseModel):
+    run_id: uuid.UUID
+    status: str
+    token: str
+    expires_in: int
+
+
+class RunStatusOut(BaseModel):
+    run_id: uuid.UUID
+    agent: str
+    agent_version: int
+    project: str
+    on_behalf_of: str
+    status: str
+    budget_usd: float
+    spent_usd: float
+    tokens_in: int
+    tokens_out: int
+    model_calls: int
+    parent_run_id: uuid.UUID | None
+    scope_tools: list[str] | None
+
+
+class RunFinish(BaseModel):
+    status: str = Field(pattern="^(succeeded|failed|cancelled)$")
+
+
+class TokenExchangeIn(BaseModel):
+    """RFC 8693 field names; the subject token is the parent's run token."""
+
+    grant_type: str = "urn:ietf:params:oauth:grant-type:token-exchange"
+    subject_token: str
+    subject_token_type: str = "urn:interlock:params:oauth:token-type:run"
+    audience: str = Field(description="slug of the sub-agent to delegate to")
+    scope: str = Field(default="", description="space-separated tools, e.g. 'sql/query'")
+    objective: str = "delegated task"
+    budget_usd: float | None = Field(default=None, gt=0)
+
+
+class TokenExchangeOut(BaseModel):
+    access_token: str
+    issued_token_type: str = "urn:interlock:params:oauth:token-type:run"
+    token_type: str = "Bearer"
+    expires_in: int
+    run_id: uuid.UUID
+    scope: str
+
+
+class UserIn(BaseModel):
+    email: str
+    display_name: str = ""
+    roles: list[str]
+    projects: list[str]
+    disciplines: list[str] = Field(default_factory=list)
+    active: bool = True
+
+
+class UserOut(UserIn):
+    tenant: str
+
+
+class PolicyIn(BaseModel):
+    kind: str = Field(default="guard", pattern="^(guard|approval)$")
+    cedar: str = Field(description="Cedar text; empty retires the policy")
+
+
+class PolicyOut(BaseModel):
+    name: str
+    version: int
+    kind: str
+    cedar: str
+    author: str
+    active: bool
+
+
+class ToolOut(BaseModel):
+    name: str
+    server: str
+    url: str
+    risk: str
+    enabled: bool
+    approved_sha256: str | None
+    observed_sha256: str | None
+    pin_status: str  # pinned | drift | unapproved | unobserved
+
+
+class ManifestApproveIn(BaseModel):
+    sha256: str | None = Field(default=None, description="defaults to the observed hash")
+
+
+class ApprovalOut(BaseModel):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    project: str
+    on_behalf_of: str
+    action: str
+    reason: str
+    status: str
+    approver: str | None
+    created_at: datetime
+
+
+class ApprovalDecide(BaseModel):
+    approve: bool
+
+
+class AuditOut(BaseModel):
+    seq: int
+    id: uuid.UUID
+    detail: dict[str, Any] = Field(default_factory=dict)
+    occurred_at: datetime
+    agent: str
+    on_behalf_of: str | None
+    action: str
+    resource: str
+    decision: str
+    policy_ids: list[str]
+    run_id: str | None
+
+
+class VerifyOut(BaseModel):
+    ok: bool
+    checked: int
+    first_bad_seq: int | None = None
+    reason: str | None = None

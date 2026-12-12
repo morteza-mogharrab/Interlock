@@ -1,16 +1,17 @@
 [project]
-name = "agentos-workspace"
+name = "interlock-workspace"
 version = "0.0.1"
-description = "AgentOS: a self-hosted, governed runtime for enterprise AI agents (workspace root)"
+description = "Interlock: a self-hosted, governed runtime for enterprise AI agents (workspace root)"
 requires-python = ">=3.12"
 readme = "README.md"
 license = "Apache-2.0"
 dependencies = [
-    "agentos-core",
-    "agentos-gateway",
-    "agentos-control-plane",
-    "agentos-sdk",
-    "agentos-tools",
+    "interlock-core",
+    "interlock-gateway",
+    "interlock-control-plane",
+    "interlock-sdk",
+    "interlock-tools",
+    "interlock-agents",
 ]
 
 [dependency-groups]
@@ -30,11 +31,12 @@ package = false
 members = ["packages/*"]
 
 [tool.uv.sources]
-agentos-core = { workspace = true }
-agentos-gateway = { workspace = true }
-agentos-control-plane = { workspace = true }
-agentos-sdk = { workspace = true }
-agentos-tools = { workspace = true }
+interlock-core = { workspace = true }
+interlock-gateway = { workspace = true }
+interlock-control-plane = { workspace = true }
+interlock-sdk = { workspace = true }
+interlock-tools = { workspace = true }
+interlock-agents = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -62,6 +64,6 @@ ignore = ["S101", "S105", "S106", "RUF012"]
 python_version = "3.12"
 strict = true
 ignore_missing_imports = true
-files = ["packages/agentos-core/src", "packages/agentos-gateway/src", "packages/agentos-control-plane/src", "packages/agentos-sdk/src", "packages/agentos-tools/src"]
-mypy_path = ["packages/agentos-core/src", "packages/agentos-gateway/src", "packages/agentos-control-plane/src", "packages/agentos-sdk/src", "packages/agentos-tools/src"]
+files = ["packages/interlock-core/src", "packages/interlock-gateway/src", "packages/interlock-control-plane/src", "packages/interlock-sdk/src", "packages/interlock-tools/src", "packages/interlock-agents/src"]
+mypy_path = ["packages/interlock-core/src", "packages/interlock-gateway/src", "packages/interlock-control-plane/src", "packages/interlock-sdk/src", "packages/interlock-tools/src", "packages/interlock-agents/src"]
 explicit_package_bases = true

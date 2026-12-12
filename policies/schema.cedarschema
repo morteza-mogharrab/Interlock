@@ -1,13 +1,23 @@
-// AgentOS Cedar schema (Phase 0).
-// Validated against every policy file at gateway start-up and in CI.
-namespace AgentOS {
+// Interlock Cedar schema (Phase 1).
+// Validated against every policy at gateway start-up, on every policy change, and in CI.
+namespace Interlock {
   type RequestContext = {
-    project: String,          // project code the run is scoped to, from the run token
-    on_behalf_of: String,     // the human the agent acts for, from the run token
+    project: String,           // project code the run is scoped to, from the run token
+    on_behalf_of: String,      // the human the agent acts for, from the run token
     run_id: String,
+    user: User,                // the same human, as an entity with roles and projects
+    delegated: Bool,           // true for sub-agent runs created by token exchange
     target_project?: String,   // derived from a tool's `project` argument
     recipient_domain?: String, // derived by the gateway from tool arguments (email tools)
     amount_usd?: Long,         // derived by the gateway from tool arguments (commitment tools)
+  };
+
+  entity User = {
+    email: String,
+    roles: Set<String>,        // admin | operator | approver | viewer
+    projects: Set<String>,     // project codes the human may work on
+    disciplines: Set<String>,  // e.g. project_controls, engineering
+    active: Bool,
   };
 
   entity Agent = {
@@ -16,6 +26,7 @@ namespace AgentOS {
     version: Long,
     allowed_tools: Set<String>,
     allowed_projects: Set<String>,
+    models: Set<String>,       // model ids this agent version may call
   };
 
   entity Tool = {
@@ -24,8 +35,15 @@ namespace AgentOS {
     risk: String,              // read | write | external
   };
 
+  entity Model = {
+    name: String,
+    provider: String,
+  };
+
   // Seeing a tool in tools/list. Denied tools are hidden from the model entirely.
   action list_tool appliesTo { principal: Agent, resource: Tool, context: RequestContext };
   // Executing a tool via tools/call.
   action invoke_tool appliesTo { principal: Agent, resource: Tool, context: RequestContext };
+  // Calling a language model through the model gateway.
+  action call_model appliesTo { principal: Agent, resource: Model, context: RequestContext };
 }

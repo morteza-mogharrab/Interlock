@@ -1,6 +1,6 @@
 # 0002. Cedar for authorization policy
 
-- Status: accepted
+- Status: accepted (Phase 1: policies now load from the `policy` table, hot-reloaded; see below)
 - Date: 2026-12-15
 
 ## Context
@@ -25,3 +25,14 @@ Use Cedar (via `cedarpy`), deny by default.
   no argument attributes, so argument-level rules fail closed (`context has ...`).
 - Phase 1 moves policies into the `policy` table with versions and authorship; Phase 4
   adds a simulator that replays last week's decisions against a proposed change.
+
+## Phase 1 update
+- Policies live in the `policy` table, versioned per name with author; files in
+  `policies/` seed names the table has never seen. `PUT /v1/policies/{name}` validates the
+  *whole resulting set* against the schema before saving; an empty body retires a policy;
+  removing the last guard policy is refused.
+- Gateways rebuild their engine when the set's fingerprint changes (checked every
+  `INTERLOCK_POLICY_RELOAD_SECONDS`). A set that fails to load is logged and the last good
+  set stays in force: a bad edit can never open the gate or take the gateway down.
+- New entities and actions: `User` (in `context.user`), `Model`, `call_model`;
+  `context.delegated` marks sub-agent runs.

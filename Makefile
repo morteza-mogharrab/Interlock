@@ -1,6 +1,7 @@
-COMPOSE := docker compose -f deploy/compose/docker-compose.yml
+# Compose reads .env from the compose file's directory by default; use the repo-root one.
+COMPOSE := docker compose -f deploy/compose/docker-compose.yml $(if $(wildcard .env),--env-file .env,)
 
-.PHONY: help install lint typecheck test test-pg check up down logs demo data migrate clean
+.PHONY: help install lint typecheck test test-pg check up down logs demo demo0 agent token anchor verify-anchors data migrate clean
 
 help:            ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -18,28 +19,47 @@ typecheck:       ## mypy (strict) over all packages
 test:            ## Unit + end-to-end tests on SQLite
 	uv run pytest -q
 
-test-pg:         ## Same tests on PostgreSQL (set AGENTOS_TEST_DATABASE_URL)
+test-pg:         ## Same tests on PostgreSQL (set INTERLOCK_TEST_DATABASE_URL)
 	uv run pytest -q
 
 check: lint typecheck test  ## Everything CI runs
 
-up:              ## Build and start the Phase 0 stack
-	$(COMPOSE) up -d --build
-	@echo "Control plane http://localhost:8000/docs  Gateway http://localhost:8080/healthz  Grafana http://localhost:3000"
+up:              ## Build the image once, then start the stack
+	$(COMPOSE) build migrate
+	$(COMPOSE) up -d
+	@echo "Control plane http://localhost:8000/docs  Gateway http://localhost:8080/readyz  Grafana http://localhost:3000"
+	@echo "Sign in with: -H 'Authorization: Bearer dev-pm'   (see .env.example for the other dev keys)"
 
 down:            ## Stop the stack (keeps volumes)
 	$(COMPOSE) down
 
 logs:            ## Follow service logs
-	$(COMPOSE) logs -f gateway control-plane tool-documents tool-email
+	$(COMPOSE) logs -f gateway control-plane tool-documents tool-email tool-sql
 
-demo:            ## Run the Phase 0 demo against the running stack
+demo:            ## Phase 1 demo: the LLM agent, three people, one gateway (stack must be up)
+	uv run python scripts/demo_phase1.py
+
+demo0:           ## Phase 0 demo: scripted naive agent
 	uv run python scripts/demo_phase0.py
+
+agent:           ## Run the reference agent inside the isolated agents network (KEY=dev-field ...)
+	KEY=$(or $(KEY),dev-pm) $(COMPOSE) --profile agent run --rm agent
+
+token:           ## Get a Keycloak access token for USER (default pm.aurora), password dev-password
+	@curl -s -d grant_type=password -d client_id=interlock-cli -d username=$(or $(USER_NAME),pm.aurora) \
+	  -d password=dev-password http://localhost:8081/realms/interlock/protocol/openid-connect/token \
+	  | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])'
+
+anchor:          ## Sign the current head of the audit chain (stored in the anchors volume)
+	$(COMPOSE) exec control-plane interlock-admin anchor
+
+verify-anchors:  ## Check every anchor against the ledger
+	$(COMPOSE) exec control-plane interlock-admin verify-anchors
 
 data:            ## Regenerate the synthetic Project Aurora data set
 	uv run python scripts/generate_aurora_data.py
 
-migrate:         ## Apply migrations to AGENTOS_DATABASE_URL
+migrate:         ## Apply migrations to INTERLOCK_DATABASE_URL
 	uv run alembic upgrade head
 
 clean:           ## Remove caches and local artefacts

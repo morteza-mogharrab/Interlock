@@ -4,10 +4,10 @@
 @id("approve-outbound-email")
 permit (
   principal,
-  action == AgentOS::Action::"invoke_tool",
-  resource == AgentOS::Tool::"email/send_email"
+  action == Interlock::Action::"invoke_tool",
+  resource == Interlock::Tool::"email/send_email"
 );
 
 @id("approve-commitments-over-50k")
-permit (principal, action == AgentOS::Action::"invoke_tool", resource)
+permit (principal, action == Interlock::Action::"invoke_tool", resource)
 when { context has amount_usd && context.amount_usd > 50000 };

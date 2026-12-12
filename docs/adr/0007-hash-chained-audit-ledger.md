@@ -14,7 +14,7 @@ after the fact. Traces are sampled and mutable; they are not an audit log.
 - `hash = sha256(prev_hash || canonical_json(row))`, starting from 64 zeros. Writers take
   a transaction-scoped advisory lock on PostgreSQL so the chain never forks.
 - A database trigger (migration 0001) rejects UPDATE and DELETE on `audit_event`.
-- `GET /v1/audit/verify` and `agentos_core.audit.verify_chain` recompute the chain.
+- `GET /v1/audit/verify` and `interlock_core.audit.verify_chain` recompute the chain.
 - Arguments and results are stored as hashes only. Phase 1 adds an optional encrypted
   payload store, and nightly export of the chain head to write-once object storage.
 

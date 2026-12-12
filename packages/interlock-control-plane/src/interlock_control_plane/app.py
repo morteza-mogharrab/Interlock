@@ -1,0 +1,594 @@
+"""Control plane API: sign-in, agents, runs and token exchange, policies, tools,
+approvals, users and audit.
+
+Every route except ``/healthz`` and ``/.well-known/jwks.json`` needs a signed-in human
+(see :mod:`interlock_control_plane.auth`), except token exchange, which is authenticated
+by the parent run's token. Human actions that change what agents can do are written to
+the same hash-chained audit ledger as agent actions.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, Any
+
+from fastapi import Depends, FastAPI, HTTPException, Query
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from interlock_control_plane import service
+from interlock_control_plane.auth import CurrentPrincipal, OidcVerifier, Principal, require
+from interlock_control_plane.deps import get_db
+from interlock_control_plane.schemas import (
+    AgentCreate,
+    AgentOut,
+    AgentVersionCreate,
+    AgentVersionOut,
+    ApprovalDecide,
+    ApprovalOut,
+    AuditOut,
+    ManifestApproveIn,
+    PolicyIn,
+    PolicyOut,
+    RunCreate,
+    RunFinish,
+    RunOut,
+    RunStatusOut,
+    TokenExchangeIn,
+    TokenExchangeOut,
+    ToolOut,
+    UserIn,
+    UserOut,
+    VerifyOut,
+)
+from interlock_core import audit
+from interlock_core.config import Settings, get_settings
+from interlock_core.db import make_engine, make_session_factory
+from interlock_core.keys import jwks
+from interlock_core.models import (
+    Agent,
+    AgentStatus,
+    AgentVersion,
+    Approval,
+    AppUser,
+    AuditEvent,
+    Run,
+    RunStatus,
+    Tool,
+    ToolServer,
+)
+
+DB = Annotated[Session, Depends(get_db)]
+Admin = Annotated[Principal, Depends(require("admin"))]
+Operator = Annotated[Principal, Depends(require("operator"))]
+Approver = Annotated[Principal, Depends(require("approver"))]
+
+TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
+
+
+def _version_out(v: AgentVersion) -> AgentVersionOut:
+    config = v.config or {}
+    return AgentVersionOut(
+        version=v.version,
+        model=v.model,
+        allowed_tools=v.allowed_tools,
+        allowed_projects=v.allowed_projects,
+        models=list(config.get("models", [])),
+        may_delegate_to=list(config.get("may_delegate_to", [])),
+    )
+
+
+def _agent_out(agent: Agent, tenant: str) -> AgentOut:
+    return AgentOut(
+        id=agent.id,
+        tenant=tenant,
+        slug=agent.slug,
+        display_name=agent.display_name,
+        owner=agent.owner,
+        sponsor=agent.sponsor,
+        status=agent.status.value,
+        versions=[_version_out(v) for v in agent.versions],
+    )
+
+
+def _err(exc: Exception) -> HTTPException:
+    mapping = {
+        service.NotFound: 404,
+        service.Conflict: 409,
+        service.Forbidden: 403,
+        service.Invalid: 400,
+    }
+    for cls, status in mapping.items():
+        if isinstance(exc, cls):
+            return HTTPException(status, str(exc))
+    raise exc
+
+
+def _same_tenant(principal: Principal, tenant: str) -> None:
+    if principal.tenant.slug != tenant:
+        raise HTTPException(403, "other tenants are not visible to you")
+
+
+def create_app(
+    settings: Settings | None = None, session_factory: sessionmaker[Session] | None = None
+) -> FastAPI:
+    settings = settings or get_settings()
+    factory = session_factory or make_session_factory(make_engine(settings.database_url))
+    app = FastAPI(title="Interlock control plane", version="0.2.0")
+    app.state.sessions = factory
+    app.state.settings = settings
+    app.state.oidc = OidcVerifier(settings)
+    errors = (service.NotFound, service.Conflict, service.Forbidden, service.Invalid)
+
+    # --- Public -----------------------------------------------------------------------
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/.well-known/jwks.json")
+    def well_known_jwks(s: DB) -> dict[str, Any]:
+        """Public keys for run tokens. The gateway verifies against this document."""
+        service.get_or_create_signing_key(s)
+        return jwks(s)
+
+    @app.get("/v1/me", response_model=UserOut)
+    def me(principal: CurrentPrincipal) -> UserOut:
+        return _user_out(principal.user, principal.tenant.slug)
+
+    # --- Agents -----------------------------------------------------------------------
+
+    @app.post("/v1/agents", response_model=AgentOut, status_code=201)
+    def create_agent(body: AgentCreate, s: DB, principal: Admin) -> AgentOut:
+        _same_tenant(principal, body.tenant)
+        try:
+            tenant = service.get_tenant(s, body.tenant)
+            agent = service.create_agent(
+                s,
+                tenant,
+                slug=body.slug,
+                display_name=body.display_name,
+                owner=body.owner,
+                sponsor=body.sponsor,
+                description=body.description,
+            )
+        except errors as exc:
+            raise _err(exc) from exc
+        service.audit_human(
+            s,
+            tenant=tenant.slug,
+            actor=principal.email,
+            action="agent/create",
+            resource=f"agent:{agent.slug}",
+        )
+        s.refresh(agent)
+        return _agent_out(agent, tenant.slug)
+
+    @app.get("/v1/tenants/{tenant}/agents", response_model=list[AgentOut])
+    def list_agents(tenant: str, s: DB, principal: CurrentPrincipal) -> list[AgentOut]:
+        _same_tenant(principal, tenant)
+        agents = s.execute(select(Agent).where(Agent.tenant_id == principal.tenant.id)).scalars()
+        return [_agent_out(a, tenant) for a in agents]
+
+    @app.post(
+        "/v1/tenants/{tenant}/agents/{slug}/versions",
+        response_model=AgentVersionOut,
+        status_code=201,
+    )
+    def add_version(
+        tenant: str, slug: str, body: AgentVersionCreate, s: DB, principal: Admin
+    ) -> AgentVersionOut:
+        _same_tenant(principal, tenant)
+        try:
+            agent = service.get_agent(s, principal.tenant, slug)
+        except errors as exc:
+            raise _err(exc) from exc
+        config: dict[str, Any] = {}
+        if body.models:
+            config["models"] = sorted(set(body.models))
+        if body.may_delegate_to:
+            config["may_delegate_to"] = sorted(set(body.may_delegate_to))
+        v = service.add_version(
+            s,
+            agent,
+            model=body.model,
+            allowed_tools=body.allowed_tools,
+            allowed_projects=body.allowed_projects,
+            config=config,
+        )
+        service.audit_human(
+            s,
+            tenant=tenant,
+            actor=principal.email,
+            action="agent/version",
+            resource=f"agent:{slug}",
+            detail={"version": v.version, "tools": v.allowed_tools},
+        )
+        return _version_out(v)
+
+    @app.post("/v1/tenants/{tenant}/agents/{slug}/suspend", status_code=204)
+    def suspend(tenant: str, slug: str, s: DB, principal: Admin) -> None:
+        """Kill switch: the gateway refuses every call from this agent from now on."""
+        _set_status(s, principal, tenant, slug, AgentStatus.suspended)
+
+    @app.post("/v1/tenants/{tenant}/agents/{slug}/resume", status_code=204)
+    def resume(tenant: str, slug: str, s: DB, principal: Admin) -> None:
+        _set_status(s, principal, tenant, slug, AgentStatus.active)
+
+    def _set_status(
+        s: Session, principal: Principal, tenant: str, slug: str, status: AgentStatus
+    ) -> None:
+        _same_tenant(principal, tenant)
+        try:
+            agent = service.get_agent(s, principal.tenant, slug)
+        except errors as exc:
+            raise _err(exc) from exc
+        service.set_agent_status(s, agent, status)
+        service.audit_human(
+            s,
+            tenant=tenant,
+            actor=principal.email,
+            action=f"agent/{status.value}",
+            resource=f"agent:{slug}",
+        )
+
+    # --- Runs and tokens --------------------------------------------------------------
+
+    @app.post("/v1/runs", response_model=RunOut, status_code=201)
+    def start_run(body: RunCreate, s: DB, principal: Operator) -> RunOut:
+        if body.tenant and body.tenant != principal.tenant.slug:
+            raise HTTPException(403, "other tenants are not visible to you")
+        if body.on_behalf_of and body.on_behalf_of.lower() != principal.email.lower():
+            raise HTTPException(403, "runs always act on behalf of the signed-in user")
+        if body.project not in principal.projects:
+            raise HTTPException(403, f"{principal.email} is not a member of {body.project}")
+        try:
+            agent = service.get_agent(s, principal.tenant, body.agent_slug)
+            run, token = service.start_run(
+                s,
+                settings,
+                tenant=principal.tenant,
+                agent=agent,
+                version=body.version,
+                project=body.project,
+                on_behalf_of=principal.email,
+                objective=body.objective,
+                budget_usd=body.budget_usd,
+            )
+        except errors as exc:
+            raise _err(exc) from exc
+        service.audit_human(
+            s,
+            tenant=principal.tenant.slug,
+            actor=principal.email,
+            action="run/start",
+            resource=f"agent:{agent.slug}",
+            run_id=str(run.id),
+            detail={"project": body.project, "budget_usd": body.budget_usd},
+        )
+        return RunOut(
+            run_id=run.id,
+            status=run.status.value,
+            token=token,
+            expires_in=settings.token_ttl_seconds,
+        )
+
+    @app.get("/v1/runs/{run_id}", response_model=RunStatusOut)
+    def get_run(run_id: uuid.UUID, s: DB, principal: CurrentPrincipal) -> RunStatusOut:
+        run = _visible_run(s, principal, run_id)
+        version = s.get(AgentVersion, run.agent_version_id)
+        agent = s.get(Agent, version.agent_id) if version else None
+        return RunStatusOut(
+            run_id=run.id,
+            agent=agent.slug if agent else "?",
+            agent_version=version.version if version else 0,
+            project=run.project_code,
+            on_behalf_of=run.on_behalf_of,
+            status=run.status.value,
+            budget_usd=float(run.budget_usd),
+            spent_usd=float(run.spent_usd or 0),
+            tokens_in=run.tokens_in or 0,
+            tokens_out=run.tokens_out or 0,
+            model_calls=run.model_calls or 0,
+            parent_run_id=run.parent_run_id,
+            scope_tools=run.scope_tools,
+        )
+
+    @app.post("/v1/runs/{run_id}/finish", status_code=204)
+    def finish_run(run_id: uuid.UUID, body: RunFinish, s: DB, principal: Operator) -> None:
+        run = _visible_run(s, principal, run_id)
+        if run.on_behalf_of.lower() != principal.email.lower() and "admin" not in principal.roles:
+            raise HTTPException(403, "only the run's user or an admin can finish it")
+        try:
+            service.finish_run(s, run, RunStatus(body.status))
+        except errors as exc:
+            raise _err(exc) from exc
+        service.audit_human(
+            s,
+            tenant=principal.tenant.slug,
+            actor=principal.email,
+            action="run/finish",
+            resource=f"run:{run.id}",
+            run_id=str(run.id),
+            detail={"status": body.status},
+        )
+
+    def _visible_run(s: Session, principal: Principal, run_id: uuid.UUID) -> Run:
+        run = s.get(Run, run_id)
+        if run is None or run.tenant_id != principal.tenant.id:
+            raise HTTPException(404, "run not found")
+        if run.project_code not in principal.projects and "admin" not in principal.roles:
+            raise HTTPException(404, "run not found")
+        return run
+
+    @app.post("/v1/token/exchange", response_model=TokenExchangeOut)
+    def token_exchange(body: TokenExchangeIn, s: DB) -> TokenExchangeOut:
+        """Sub-agent delegation (RFC 8693 shape). Authenticated by the parent's run token."""
+        if body.grant_type != TOKEN_EXCHANGE_GRANT:
+            raise HTTPException(400, "unsupported_grant_type")
+        scope = body.scope.split()
+        try:
+            run, token, ttl = service.exchange_token(
+                s,
+                settings,
+                subject_token=body.subject_token,
+                audience=body.audience,
+                scope=scope,
+                objective=body.objective,
+                budget_usd=body.budget_usd,
+            )
+        except errors as exc:
+            raise _err(exc) from exc
+        parent = s.get(Run, run.parent_run_id) if run.parent_run_id else None
+        tenant_slug = service.tenant_slug(s, run.tenant_id)
+        service.audit_human(
+            s,
+            tenant=tenant_slug,
+            actor=run.on_behalf_of,
+            action="token/exchange",
+            resource=f"agent:{body.audience}",
+            run_id=str(run.id),
+            detail={
+                "parent_run_id": str(parent.id) if parent else None,
+                "scope_tools": run.scope_tools,
+                "budget_usd": str(run.budget_usd),
+            },
+        )
+        return TokenExchangeOut(
+            access_token=token,
+            expires_in=ttl,
+            run_id=run.id,
+            scope=" ".join(run.scope_tools or []),
+        )
+
+    # --- Users ------------------------------------------------------------------------
+
+    @app.get("/v1/users", response_model=list[UserOut])
+    def list_users(s: DB, principal: Admin) -> list[UserOut]:
+        users = s.execute(
+            select(AppUser).where(AppUser.tenant_id == principal.tenant.id).order_by(AppUser.email)
+        ).scalars()
+        return [_user_out(u, principal.tenant.slug) for u in users]
+
+    @app.put("/v1/users", response_model=UserOut)
+    def put_user(body: UserIn, s: DB, principal: Admin) -> UserOut:
+        user = service.upsert_user(
+            s,
+            principal.tenant,
+            email=body.email,
+            display_name=body.display_name,
+            roles=body.roles,
+            projects=body.projects,
+            disciplines=body.disciplines,
+            active=body.active,
+        )
+        service.audit_human(
+            s,
+            tenant=principal.tenant.slug,
+            actor=principal.email,
+            action="user/update",
+            resource=f"user:{body.email}",
+            detail={"roles": user.roles, "projects": user.projects, "active": user.active},
+        )
+        return _user_out(user, principal.tenant.slug)
+
+    # --- Policies ---------------------------------------------------------------------
+
+    @app.get("/v1/policies", response_model=list[PolicyOut])
+    def list_policies(s: DB, principal: CurrentPrincipal) -> list[PolicyOut]:
+        return [_policy_out(p) for p in service.active_policies(s, principal.tenant)]
+
+    @app.put("/v1/policies/{name:path}", response_model=PolicyOut)
+    def put_policy(name: str, body: PolicyIn, s: DB, principal: Admin) -> PolicyOut:
+        """Validated as a whole set against the schema; gateways pick it up within seconds."""
+        try:
+            policy = service.put_policy(
+                s,
+                principal.tenant,
+                settings,
+                name=name,
+                kind=body.kind,
+                cedar=body.cedar,
+                author=principal.email,
+            )
+        except errors as exc:
+            raise _err(exc) from exc
+        service.audit_human(
+            s,
+            tenant=principal.tenant.slug,
+            actor=principal.email,
+            action="policy/update",
+            resource=f"policy:{name}",
+            detail={
+                "version": policy.version,
+                "active": policy.active,
+                "cedar_sha256": audit.sha256_json(body.cedar),
+            },
+        )
+        return _policy_out(policy)
+
+    # --- Tools ------------------------------------------------------------------------
+
+    @app.get("/v1/tools", response_model=list[ToolOut])
+    def list_tools(s: DB, principal: CurrentPrincipal) -> list[ToolOut]:
+        rows = s.execute(
+            select(Tool, ToolServer)
+            .join(ToolServer, ToolServer.id == Tool.server_id)
+            .order_by(ToolServer.name, Tool.name)
+        ).all()
+        return [_tool_out(t, srv) for t, srv in rows]
+
+    @app.post("/v1/tools/{server}/{tool}/approve-manifest", response_model=ToolOut)
+    def approve_manifest(
+        server: str, tool: str, body: ManifestApproveIn, s: DB, principal: Admin
+    ) -> ToolOut:
+        try:
+            row = service.approve_manifest(s, f"{server}/{tool}", body.sha256)
+        except errors as exc:
+            raise _err(exc) from exc
+        service.audit_human(
+            s,
+            tenant=principal.tenant.slug,
+            actor=principal.email,
+            action="tool/manifest-approve",
+            resource=f"{server}/{tool}",
+            detail={"approved_sha256": row.approved_sha256},
+        )
+        return _tool_out(row, row.server)
+
+    # --- Approvals --------------------------------------------------------------------
+
+    @app.get("/v1/approvals", response_model=list[ApprovalOut])
+    def list_approvals(s: DB, principal: Approver, status: str = "pending") -> list[ApprovalOut]:
+        rows = s.execute(
+            select(Approval, Run)
+            .join(Run, Run.id == Approval.run_id)
+            .where(Run.tenant_id == principal.tenant.id, Approval.status == status)
+            .order_by(Approval.created_at)
+        ).all()
+        return [
+            _approval_out(a, r)
+            for a, r in rows
+            if r.project_code in principal.projects or "admin" in principal.roles
+        ]
+
+    @app.post("/v1/approvals/{approval_id}/decide", response_model=ApprovalOut)
+    def decide(
+        approval_id: uuid.UUID, body: ApprovalDecide, s: DB, principal: Approver
+    ) -> ApprovalOut:
+        try:
+            approval, run = service.decide_approval(
+                s, approval_id, approver=principal.user, approve=body.approve
+            )
+        except errors as exc:
+            raise _err(exc) from exc
+        service.audit_human(
+            s,
+            tenant=principal.tenant.slug,
+            actor=principal.email,
+            action="approval/decide",
+            resource=approval.action,
+            run_id=str(run.id),
+            decision="allow" if body.approve else "deny",
+            detail={"approval_id": str(approval.id), "status": approval.status},
+        )
+        return _approval_out(approval, run)
+
+    # --- Audit ------------------------------------------------------------------------
+
+    @app.get("/v1/audit", response_model=list[AuditOut])
+    def list_audit(
+        s: DB,
+        principal: CurrentPrincipal,
+        run_id: str | None = None,
+        limit: Annotated[int, Query(le=500)] = 100,
+    ) -> list[AuditOut]:
+        q = (
+            select(AuditEvent)
+            .where(AuditEvent.tenant == principal.tenant.slug)
+            .order_by(AuditEvent.seq.desc())
+            .limit(limit)
+        )
+        if run_id:
+            q = q.where(AuditEvent.run_id == run_id)
+        return [
+            AuditOut(
+                seq=e.seq,
+                id=e.id,
+                occurred_at=e.occurred_at,
+                agent=e.agent,
+                on_behalf_of=e.on_behalf_of,
+                action=e.action,
+                resource=e.resource,
+                decision=e.decision,
+                policy_ids=e.policy_ids,
+                run_id=e.run_id,
+                detail=e.detail or {},
+            )
+            for e in s.execute(q).scalars()
+        ]
+
+    @app.get("/v1/audit/verify", response_model=VerifyOut)
+    def verify(s: DB, principal: CurrentPrincipal) -> VerifyOut:
+        r = audit.verify_chain(s)
+        return VerifyOut(ok=r.ok, checked=r.checked, first_bad_seq=r.first_bad_seq, reason=r.reason)
+
+    return app
+
+
+def _user_out(u: AppUser, tenant: str) -> UserOut:
+    return UserOut(
+        tenant=tenant,
+        email=u.email,
+        display_name=u.display_name,
+        roles=list(u.roles or []),
+        projects=list(u.projects or []),
+        disciplines=list(u.disciplines or []),
+        active=u.active,
+    )
+
+
+def _policy_out(p: Any) -> PolicyOut:
+    return PolicyOut(
+        name=p.name,
+        version=p.version,
+        kind=p.kind,
+        cedar=p.cedar,
+        author=p.author,
+        active=p.active,
+    )
+
+
+def _tool_out(t: Tool, srv: ToolServer) -> ToolOut:
+    if t.observed_sha256 is None:
+        status = "unobserved"
+    elif t.approved_sha256 is None:
+        status = "unapproved"
+    elif t.approved_sha256 == t.observed_sha256:
+        status = "pinned"
+    else:
+        status = "drift"
+    return ToolOut(
+        name=f"{srv.name}/{t.name}",
+        server=srv.name,
+        url=srv.url,
+        risk=t.risk,
+        enabled=t.enabled and srv.enabled,
+        approved_sha256=t.approved_sha256,
+        observed_sha256=t.observed_sha256,
+        pin_status=status,
+    )
+
+
+def _approval_out(a: Approval, r: Run) -> ApprovalOut:
+    return ApprovalOut(
+        id=a.id,
+        run_id=r.id,
+        project=r.project_code,
+        on_behalf_of=r.on_behalf_of,
+        action=a.action,
+        reason=a.reason,
+        status=a.status,
+        approver=a.approver,
+        created_at=a.created_at,
+    )

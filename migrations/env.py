@@ -1,4 +1,4 @@
-"""Alembic environment. Uses AGENTOS_DATABASE_URL, same as the services."""
+"""Alembic environment. Uses INTERLOCK_DATABASE_URL, same as the services."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import create_engine
 
-from agentos_core.config import get_settings
-from agentos_core.models import Base
+from interlock_core.config import get_settings
+from interlock_core.models import Base
 
 config = context.config
 if config.config_file_name is not None:

@@ -2,3 +2,4 @@ project,invoice,po,amount_cad,status
 AURORA,INV-0041,PO-302,444000,approved
 AURORA,INV-0042,PO-303,384000,received
 AURORA,INV-0043,PO-301,936000,approved
+BOREALIS,INV-9001,PO-901,1812500,approved

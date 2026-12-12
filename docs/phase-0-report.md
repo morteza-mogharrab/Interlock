@@ -38,5 +38,5 @@ OpenTelemetry spans.
 ## First things to do on your machine
 1. `make up`, then `make demo`. If anything fails, fix it before starting Phase 1.
 2. Look at a trace in Grafana (http://localhost:3000, data source Tempo).
-3. Rotate `AGENTOS_TOKEN_SECRET` in `.env`.
+3. Rotate `INTERLOCK_TOKEN_SECRET` in `.env`.
 4. Start the Phase 1 backlog in `docs/roadmap.md`.

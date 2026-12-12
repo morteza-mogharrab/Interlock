@@ -1,0 +1,127 @@
+{
+  "realm": "interlock",
+  "enabled": true,
+  "displayName": "Interlock (dev)",
+  "accessTokenLifespan": 900,
+  "clients": [
+    {
+      "clientId": "interlock-console",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "redirectUris": [
+        "http://localhost:5173/*"
+      ],
+      "webOrigins": [
+        "http://localhost:5173"
+      ],
+      "protocolMappers": [
+        {
+          "name": "audience-control-plane",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "interlock-control-plane",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "interlock-cli",
+      "description": "Dev only: password grant for `make token`. Disable in production.",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "audience-control-plane",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "interlock-control-plane",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "platform.admin",
+      "email": "admin@aurora-energy.example",
+      "firstName": "Platform",
+      "lastName": "Admin",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "pm.aurora",
+      "email": "pm.aurora@aurora-energy.example",
+      "firstName": "Dana",
+      "lastName": "Whitford",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "controls.lead",
+      "email": "controls.lead@aurora-energy.example",
+      "firstName": "Priya",
+      "lastName": "Natarajan",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "field.engineer",
+      "email": "field.engineer@aurora-energy.example",
+      "firstName": "Sam",
+      "lastName": "Okafor",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "pm.borealis",
+      "email": "pm.borealis@aurora-energy.example",
+      "firstName": "Lee",
+      "lastName": "Martel",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-password",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

@@ -9,3 +9,5 @@ dist/
 *.db
 .env
 node_modules/
+.anchors/
+.DS_Store

@@ -1,63 +1,76 @@
-# AgentOS Phase 0 stack. From the repository root:  make up   (or)
-#   docker compose -f deploy/compose/docker-compose.yml up -d --build
+# Interlock stack (Phase 1). From the repository root:  make up
+# (builds the image once via the `migrate` service, then starts everything).
 #
 # Network layout is part of the security model (ADR 0001, ADR 0009):
+#   agents (internal)  agent workers <-> gateway + control plane. Agents reach nothing else:
+#                      no tools, no database, no internet, no model provider.
 #   tools  (internal)  gateway <-> MCP tool servers. Nothing else can reach a tool.
 #   data   (internal)  services <-> Postgres.
-#   edge               published ports, bound to 127.0.0.1 only.
-name: agentos
+#   edge               published ports (127.0.0.1 only) and the gateway's egress to the
+#                      model provider.
+name: interlock
 
 x-app: &app
-  build:
-    context: ../..
-    dockerfile: Dockerfile
-  image: agentos:dev
+  # Built once by the `migrate` service (see below); every other service reuses it.
+  image: interlock:dev
+  pull_policy: never
   restart: unless-stopped
   read_only: true
   tmpfs: [/tmp]
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
   environment: &app-env
-    AGENTOS_DATABASE_URL: postgresql+psycopg://agentos:${POSTGRES_PASSWORD:-agentos}@postgres:5432/agentos
-    AGENTOS_TOKEN_SECRET: ${AGENTOS_TOKEN_SECRET:-dev-only-change-me-dev-only-change-me}
-    AGENTOS_POLICY_DIR: /app/policies
+    INTERLOCK_DATABASE_URL: postgresql+psycopg://interlock:${POSTGRES_PASSWORD:-interlock}@postgres:5432/interlock
+    INTERLOCK_POLICY_DIR: /app/policies
+    INTERLOCK_SEED_TOOL_SERVERS: documents=http://tool-documents:9101/mcp,email=http://tool-email:9102/mcp,sql=http://tool-sql:9103/mcp
+    # Development sign-in keys (refused when INTERLOCK_ENVIRONMENT=production).
+    INTERLOCK_DEV_API_KEYS: ${INTERLOCK_DEV_API_KEYS:-dev-admin:admin@aurora-energy.example,dev-pm:pm.aurora@aurora-energy.example,dev-lead:controls.lead@aurora-energy.example,dev-field:field.engineer@aurora-energy.example,dev-borealis:pm.borealis@aurora-energy.example}
     OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-    OTEL_SERVICE_NAME: agentos
+    OTEL_SERVICE_NAME: interlock
 
 services:
   postgres:
     image: pgvector/pgvector:pg17
     restart: unless-stopped
     environment:
-      POSTGRES_USER: agentos
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agentos}
-      POSTGRES_DB: agentos
+      POSTGRES_USER: interlock
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-interlock}
+      POSTGRES_DB: interlock
     volumes: [pgdata:/var/lib/postgresql/data]
     networks: [data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U agentos -d agentos"]
+      test: ["CMD-SHELL", "pg_isready -U interlock -d interlock"]
       interval: 5s
       timeout: 3s
       retries: 20
 
   migrate:
     <<: *app
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    pull_policy: build
     restart: "no"
-    command: ["sh", "-c", "alembic upgrade head && python -m agentos_control_plane.seed"]
+    command: ["sh", "-c", "alembic upgrade head && python -m interlock_control_plane.seed"]
     depends_on:
       postgres: {condition: service_healthy}
     networks: [data]
 
   gateway:
     <<: *app
-    command: ["agentos-gateway"]
+    command: ["interlock-gateway"]
     environment:
       <<: *app-env
-      AGENTOS_PORT: "8080"
-      AGENTOS_TOOL_SERVERS: documents=http://tool-documents:9101/mcp,email=http://tool-email:9102/mcp
+      INTERLOCK_PORT: "8080"
+      INTERLOCK_JWKS_URL: http://control-plane:8000/.well-known/jwks.json
+      # "mock" runs the offline scripted model (no key needed). Set to "anthropic" and
+      # provide ANTHROPIC_API_KEY in .env to use Claude. Only the gateway ever sees the key.
+      INTERLOCK_MODEL_PROVIDER: ${INTERLOCK_MODEL_PROVIDER:-mock}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
       migrate: {condition: service_completed_successfully}
-    networks: [edge, data, tools]
+      control-plane: {condition: service_healthy}
+    networks: [edge, data, tools, agents]
     ports: ["127.0.0.1:8080:8080"]
     healthcheck: &py-health
       test: ["CMD", "python", "-c", "import urllib.request,sys; urllib.request.urlopen('http://localhost:8080/readyz', timeout=3)"]
@@ -67,13 +80,19 @@ services:
 
   control-plane:
     <<: *app
-    command: ["agentos-control-plane"]
+    command: ["interlock-control-plane"]
     environment:
       <<: *app-env
-      AGENTOS_PORT: "8000"
+      INTERLOCK_PORT: "8000"
+      INTERLOCK_ANCHOR_DIR: /app/.anchors
+      # Keycloak sign-in (tokens obtained via http://localhost:8081, see `make token`).
+      INTERLOCK_OIDC_ISSUER: http://localhost:8081/realms/interlock
+      INTERLOCK_OIDC_JWKS_URL: http://keycloak:8081/realms/interlock/protocol/openid-connect/certs
+      INTERLOCK_OIDC_AUDIENCE: interlock-control-plane
+    volumes: ["anchors:/app/.anchors"]
     depends_on:
       migrate: {condition: service_completed_successfully}
-    networks: [edge, data]
+    networks: [edge, data, agents]
     ports: ["127.0.0.1:8000:8000"]
     healthcheck:
       <<: *py-health
@@ -81,27 +100,52 @@ services:
 
   tool-documents:
     <<: *app
-    command: ["agentos-tool-documents"]
+    command: ["interlock-tool-documents"]
     environment:
-      AGENTOS_HOST: 0.0.0.0
-      AGENTOS_PORT: "9101"
-      AGENTOS_DATA_DIR: /app/data/aurora
-      AGENTOS_ALLOWED_HOSTS: tool-documents:9101
+      INTERLOCK_HOST: 0.0.0.0
+      INTERLOCK_PORT: "9101"
+      INTERLOCK_DATA_DIR: /app/data/aurora
+      INTERLOCK_ALLOWED_HOSTS: tool-documents:9101
     networks: [tools]
 
   tool-email:
     <<: *app
-    command: ["agentos-tool-email"]
+    command: ["interlock-tool-email"]
     read_only: false
     environment:
-      AGENTOS_HOST: 0.0.0.0
-      AGENTOS_PORT: "9102"
-      AGENTOS_OUTBOX: /app/.outbox
-      AGENTOS_ALLOWED_HOSTS: tool-email:9102
+      INTERLOCK_HOST: 0.0.0.0
+      INTERLOCK_PORT: "9102"
+      INTERLOCK_OUTBOX: /app/.outbox
+      INTERLOCK_ALLOWED_HOSTS: tool-email:9102
     networks: [tools]
 
+  tool-sql:
+    <<: *app
+    command: ["interlock-tool-sql"]
+    environment:
+      INTERLOCK_HOST: 0.0.0.0
+      INTERLOCK_PORT: "9103"
+      INTERLOCK_DATA_DIR: /app/data/aurora
+      INTERLOCK_ALLOWED_HOSTS: tool-sql:9103
+    networks: [tools]
+
+  agent:
+    # The reference LLM agent. Runs on demand:  make agent   (or  make agent KEY=dev-field)
+    <<: *app
+    profiles: ["agent"]
+    restart: "no"
+    command: ["interlock-agent"]
+    environment:
+      INTERLOCK_CP_URL: http://control-plane:8000
+      INTERLOCK_GATEWAY_URL: http://gateway:8080
+      INTERLOCK_API_KEY: ${KEY:-dev-pm}
+      OTEL_SDK_DISABLED: "true"
+    depends_on:
+      gateway: {condition: service_healthy}
+    networks: [agents]
+
   keycloak:
-    # Provisioned in Phase 0, used for run tokens from Phase 1 (ADR 0005).
+    # Human sign-in for the console and CLI (ADR 0014). Users mirror the seeded app users.
     image: quay.io/keycloak/keycloak:26.4
     command: ["start-dev", "--import-realm", "--http-port=8081"]
     environment:
@@ -141,7 +185,10 @@ networks:
     internal: true
   tools:
     internal: true
+  agents:
+    internal: true
 
 volumes:
   pgdata: {}
   tempodata: {}
+  anchors: {}
