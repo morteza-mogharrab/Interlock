@@ -67,6 +67,8 @@ documented path to a production deployment on AWS or Kubernetes. Phase 5 of the
   the docs build and the workloads demo in Compose.
 
 ### Documentation
+- The roadmap lists every known gap against the original plan: what is simulated or
+  untested, what is narrower, what is not built, and what was changed on purpose.
 - The README is written for visitors: what Interlock is for, an architecture diagram, the
   life of one tool call, console screenshots and badges. The same diagrams open the
   architecture page, and the docs site renders Mermaid.

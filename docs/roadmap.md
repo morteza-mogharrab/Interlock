@@ -62,6 +62,55 @@ Deviations from the original plan, with reasons, are in the [Phase 1 report](pha
 - [x] Release workflow: multi-arch images to GHCR and a GitHub release on a `v*` tag
 - [ ] A timed deployment from the docs in a real AWS account by someone who did not write them. The guide, the module and its tests are ready; this needs an account and a person
 
+## Known gaps against the original plan
+
+The original research and implementation plan is the yardstick. Everything below is
+known, and none of it is hidden behind a claim elsewhere in the docs.
+
+**Simulated or not yet tried for real**
+
+- The model. Demos, tests and evals use the offline scripted mock. Claude is supported
+  (`INTERLOCK_MODEL_PROVIDER=anthropic`) but has not been graded by the evals yet.
+- The tools. Email writes to an outbox, change orders go to a simulated cost system, and
+  SQL reads synthetic data.
+- AWS and Kubernetes. The Terraform module is tested against mocked providers and the
+  Helm chart is validated offline with kubeconform. Neither has been deployed to a real
+  account or cluster, so the v1.0 gate of "a stranger deploys to AWS from the docs in under
+  an hour" is still open.
+- Entra ID. Sign-in works with any OIDC provider, but it has not been tried against a real
+  Entra tenant.
+- gVisor. It is an optional overlay for the code, SQL, worker and agent containers, not
+  the default for every worker. On macOS the code sandbox has no memory cap (ADR 0020).
+
+**Narrower than the plan**
+
+- Memory scopes are `project` and `agent`. The plan also had `run` and `tenant`.
+- Notifications go to an outbox or a Slack-compatible webhook. The plan named email and
+  Microsoft Teams.
+- The policy simulator tests one concrete call. The plan's "what would this change allow
+  or deny on last week's runs" diff is not built.
+- The console shows a run's decision timeline but cannot step through a finished run's
+  inputs, outputs and cost (run replay).
+- The status brief cites a source for every claim but carries no confidence per claim.
+
+**Not built**
+
+- A file-store tool server.
+- A gateway load test. The plan's target is a p95 overhead under 50 ms per call at 50
+  concurrent runs on one host.
+- Eval-gated promotion. Evals run in CI, but passing them is not required before an agent
+  version goes live in the registry.
+- The A2A 1.0 router and signed Agent Cards (deferred in ADR 0017).
+
+**Changed on purpose** (reasons in the [Phase 1 report](phase-1-report.md))
+
+- Interlock's own model gateway instead of LiteLLM.
+- The Anthropic SDK instead of Pydantic AI for the reference agent.
+- Run tokens signed by the control plane instead of a Keycloak client per agent.
+
+**Outside the code**: the demo video (storyboarded in [demo-script.md](demo-script.md)),
+the article series and a meetup demo.
+
 ## Post-1.0 backlog
 - [ ] Anomaly signals beyond denials: spend spikes, unusual tool sequences, per-agent thresholds
 - [ ] Notifications by email with retries
@@ -71,3 +120,12 @@ Deviations from the original plan, with reasons, are in the [Phase 1 report](pha
 - [ ] Rotation of the Temporal payload key (a decoder that reads history written under the previous key)
 - [ ] Docs site on Zensical (Material for MkDocs reaches end of life in May 2027; the same `mkdocs.yml` already builds with it)
 - [ ] A2A between runtimes, when there is a second runtime to talk to (ADR 0017)
+- [ ] Grade a real model with the evals, and run the timed AWS deployment from the docs
+- [ ] Gateway load test against the plan's target (p95 under 50 ms at 50 concurrent runs)
+- [ ] Eval-gated promotion of agent versions
+- [ ] File-store tool server
+- [ ] Run replay in the console
+- [ ] Policy diff over past runs in the simulator
+- [ ] `run` and `tenant` memory scopes
+- [ ] Confidence per claim in the status brief
+- [ ] Notifications by Microsoft Teams

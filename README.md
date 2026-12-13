@@ -33,9 +33,10 @@ refused or sent to the right human. Every decision lands in a tamper-evident led
 </p>
 
 > **Status: v1.0.** Two workloads that the runtime was not written for, Bid Intelligence
-> and a coding-agent factory, run on it unchanged. It deploys to AWS with one Terraform
-> module or to Kubernetes with a Helm chart, with the same network isolation as the laptop
-> stack. All data is synthetic.
+> and a coding-agent factory, run on it unchanged. A Terraform module for AWS and a Helm
+> chart keep the laptop stack's network isolation; both are tested offline and not yet
+> deployed to a real account. All data is synthetic, and the demos use an offline mock
+> model. See the [known gaps](docs/roadmap.md#known-gaps-against-the-original-plan).
 
 ## How it works
 
