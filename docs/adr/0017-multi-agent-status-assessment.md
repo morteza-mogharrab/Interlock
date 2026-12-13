@@ -1,7 +1,7 @@
 # 0017. Multi-agent work as governed child runs
 
 - Status: accepted
-- Date: 2027-06-27
+- Date: 2026-12-12 (Phase 3)
 
 ## Context
 The Phase 3 gate is a Project Aurora status assessment: cost, schedule and documents,

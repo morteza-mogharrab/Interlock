@@ -1,7 +1,7 @@
 # 0006. Durable execution with Temporal
 
 - Status: accepted (implemented in Phase 2)
-- Date: 2026-12-15, revised 2027-05-02
+- Date: 2026-12-12 (Phase 0, revised in Phase 2)
 
 ## Context
 Runs must survive crashes and wait days for approvers without repeating side effects.

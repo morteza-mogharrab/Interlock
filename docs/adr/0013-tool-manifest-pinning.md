@@ -1,7 +1,7 @@
 # 0013. Tool registry and manifest pinning
 
 - Status: accepted
-- Date: 2027-01 (Phase 1)
+- Date: 2026-12-12 (Phase 1)
 
 ## Context
 A tool's description is part of the model's prompt. An MCP server that changes a

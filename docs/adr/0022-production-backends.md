@@ -1,7 +1,7 @@
 # 0022. Production backends behind settings, and a deployment that keeps the isolation
 
 - Status: accepted
-- Date: 2027-10-03
+- Date: 2026-12-12 (Phase 5)
 
 ## Context
 The v1.0 gate needs a stranger to deploy Interlock to AWS from the docs in under an hour.

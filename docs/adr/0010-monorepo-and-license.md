@@ -1,7 +1,7 @@
 # 0010. One uv workspace, Apache-2.0
 
 - Status: accepted
-- Date: 2026-12-15
+- Date: 2026-12-12 (Phase 0)
 
 ## Context
 Five Python packages share models and must change together; agents should be able to

@@ -1,7 +1,7 @@
 # 0018. Gateway hardening: size limits and signals in tool results
 
 - Status: accepted
-- Date: 2027-08-22
+- Date: 2026-12-12 (Phase 4)
 
 ## Context
 The gateway decides on every call, but before Phase 4 it would read any request body and

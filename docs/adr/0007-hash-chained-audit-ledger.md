@@ -1,7 +1,7 @@
 # 0007. Hash-chained, append-only audit ledger
 
 - Status: accepted
-- Date: 2026-12-15
+- Date: 2026-12-12 (Phase 0)
 
 ## Context
 Reviewers must be able to trust that the record of what an agent did has not been edited

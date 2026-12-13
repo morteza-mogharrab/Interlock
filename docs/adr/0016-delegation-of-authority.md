@@ -1,7 +1,7 @@
 # 0016. Delegation of authority and approval follow-up
 
 - Status: accepted
-- Date: 2027-06-27
+- Date: 2026-12-12 (Phase 3)
 
 ## Context
 In EPCM work, who may approve a commitment depends on its size: the delegation-of-

@@ -1,7 +1,7 @@
 # 0004. Human approval is a policy outcome, not agent code
 
 - Status: accepted (resumption implemented in Phase 2)
-- Date: 2026-12-15, revised 2027-05-02
+- Date: 2026-12-12 (Phase 0, revised in Phase 2)
 
 ## Context
 EPCM firms already run approvals through delegation-of-authority tables (for example,

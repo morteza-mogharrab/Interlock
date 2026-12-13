@@ -1,7 +1,7 @@
 # 0021. Deterministic evals and a red-team catalogue in CI
 
 - Status: accepted
-- Date: 2027-08-22
+- Date: 2026-12-12 (Phase 4)
 
 ## Context
 The Phase 4 gate: every OWASP ASI risk blocked or escalated by an automated test, and

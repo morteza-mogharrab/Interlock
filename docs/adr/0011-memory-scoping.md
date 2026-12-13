@@ -1,7 +1,7 @@
 # 0011. Scoped memory with provenance and quarantine
 
 - Status: accepted (implemented in Phase 3)
-- Date: 2026-12-15, revised 2027-06-27
+- Date: 2026-12-12 (Phase 0, revised in Phase 3)
 
 ## Context
 Memory that agents write from untrusted content is a persistence channel for prompt

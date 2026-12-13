@@ -1,7 +1,7 @@
 # 0008. OpenTelemetry GenAI conventions, pinned
 
 - Status: accepted
-- Date: 2026-12-15
+- Date: 2026-12-12 (Phase 0)
 
 ## Context
 The OTel GenAI conventions define `invoke_agent`, `chat`, `execute_tool` and related

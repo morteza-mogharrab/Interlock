@@ -1,7 +1,7 @@
 # 0012. Model gateway in the mediation gateway
 
 - Status: accepted
-- Date: 2027-01 (Phase 1)
+- Date: 2026-12-12 (Phase 1)
 
 ## Context
 Agents need a language model. If an agent holds a provider API key, it can call any

@@ -1,7 +1,7 @@
 # 0001. The mediation gateway is the only way out for an agent
 
 - Status: accepted
-- Date: 2026-12-15
+- Date: 2026-12-12 (Phase 0)
 
 ## Context
 An agent's behaviour is decided by model output, which can be steered by any text the

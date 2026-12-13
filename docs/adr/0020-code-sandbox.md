@@ -1,7 +1,7 @@
 # 0020. Model-written code runs in a layered sandbox
 
 - Status: accepted
-- Date: 2027-08-22
+- Date: 2026-12-12 (Phase 4)
 
 ## Context
 Agents are bad at arithmetic and good at writing small programs. A code tool removes a

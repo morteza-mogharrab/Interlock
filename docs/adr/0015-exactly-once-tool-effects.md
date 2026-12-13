@@ -1,7 +1,7 @@
 # 0015. Exactly-once tool effects at the gateway
 
 - Status: accepted
-- Date: 2027-05-02
+- Date: 2026-12-12 (Phase 2)
 
 ## Context
 Durable execution retries. Temporal delivers each activity at least once: a worker can

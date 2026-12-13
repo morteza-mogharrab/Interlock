@@ -1,7 +1,7 @@
 # 0009. Isolation: network segmentation now, gVisor in Phase 4
 
 - Status: accepted
-- Date: 2026-12-15
+- Date: 2026-12-12 (Phase 0)
 
 ## Context
 Model-written code and compromised agents should not reach tools, data or the internet

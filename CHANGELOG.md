@@ -5,7 +5,7 @@ and the project uses [semantic versioning](https://semver.org/) from 1.0.0. The 
 under `/v1`, the Cedar schema's context slots, the workload manifest format and the SDK's
 public names are the stable surface; anything else may change in a minor release.
 
-## [1.0.0] - 2026-12-13
+## [1.0.0] - 2026-12-12
 
 The first stable release. Two workloads that the runtime was not written for, Bid
 Intelligence and a coding-agent factory, run on it unchanged. The release also ships a
@@ -67,6 +67,8 @@ documented path to a production deployment on AWS or Kubernetes. Phase 5 of the
   the docs build and the workloads demo in Compose.
 
 ### Documentation
+- Dates in the ADRs, the roadmap and this changelog are the real ones. They used to follow
+  the original plan's schedule, which ran into 2027.
 - The roadmap lists every known gap against the original plan: what is simulated or
   untested, what is narrower, what is not built, and what was changed on purpose.
 - The README is written for visitors: what Interlock is for, an architecture diagram, the
@@ -103,7 +105,7 @@ documented path to a production deployment on AWS or Kubernetes. Phase 5 of the
   Postgres advisory lock. Before this fix, two ECS tasks or pods could race and one would
   fail to start.
 
-## [0.9.0] - untagged (Phase 4)
+## [0.9.0] - 2026-12-12, untagged (Phase 4)
 
 Phase 4: hardening and evaluation.
 
@@ -119,7 +121,7 @@ Phase 4: hardening and evaluation.
   - Cached callers are evicted after an anomaly stop.
   - Sandbox limits are best effort on macOS.
 
-## [0.5.0] - untagged (Phase 3)
+## [0.5.0] - 2026-12-12, untagged (Phase 3)
 
 Phase 3: memory, context and multi-agent.
 
@@ -129,7 +131,7 @@ Phase 3: memory, context and multi-agent.
 - A policy simulator.
 - The Project Aurora status assessment end to end.
 
-## [0.3.0] - untagged (Phase 2)
+## [0.3.0] - 2026-12-12, untagged (Phase 2)
 
 Phase 2: durable tasks and approval.
 
@@ -139,7 +141,7 @@ Phase 2: durable tasks and approval.
 - A kill switch under 5 seconds.
 - The React console.
 
-## [0.1.0] - untagged (Phase 1)
+## [0.1.0] - 2026-12-12, untagged (Phase 1)
 
 Phase 1: the governed kernel.
 

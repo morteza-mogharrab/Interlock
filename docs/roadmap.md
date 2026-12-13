@@ -1,13 +1,17 @@
 # Roadmap
 
-| Phase | Dates | Gate |
-| --- | --- | --- |
-| 0 Design and skeleton | Dec 15, 2026 to Jan 10, 2027 | Stack starts with one command; ADRs and threat model committed; gateway spike denies by policy. **Done** |
-| **1 Governed kernel** | Jan 11 to Mar 7, 2027 | Automated proof the agent cannot call an unlisted tool, read another project, or send email; every call in trace and ledger (v0.1). **Done**, see [Phase 1 report](phase-1-report.md) |
-| **2 Durable tasks and approval** | Mar 8 to May 2, 2027 | Worker killed mid-run completes without duplicate side effects; approval survives restart; kill switch < 5 s (v0.3). **Done**, see [Phase 2 report](phase-2-report.md) |
-| **3 Memory, context, multi-agent** | May 3 to Jun 27, 2027 | Project Aurora status assessment end to end; public alpha and demo video. **Done** (demo video storyboarded, recording is yours), see [Phase 3 report](phase-3-report.md) |
-| **4 Hardening and evaluation** | Jun 28 to Aug 22, 2027 | Red-team suite (ASI01 to ASI10) blocked or escalated; evals in CI (v0.9). **Done**, see [Phase 4 report](phase-4-report.md) |
-| **5 Launch and first workloads** | Aug 23 to Oct 3, 2027 | Deployed to AWS from docs in under an hour; two unrelated workloads run unchanged (v1.0). **Done**, see [Phase 5 report](phase-5-report.md). The AWS deployment is written, tested against mocked AWS and documented; a timed run in a real account is the one step left |
+All six phases were built and committed on 2026-12-12, and v1.0.0 was tagged the same
+day. The original plan spread them from December 2026 to October 2027; those were planned
+dates, not when the work happened.
+
+| Phase | Gate |
+| --- | --- |
+| 0 Design and skeleton | Stack starts with one command; ADRs and threat model committed; gateway spike denies by policy. **Done** |
+| **1 Governed kernel** | Automated proof the agent cannot call an unlisted tool, read another project, or send email; every call in trace and ledger (v0.1). **Done**, see [Phase 1 report](phase-1-report.md) |
+| **2 Durable tasks and approval** | Worker killed mid-run completes without duplicate side effects; approval survives restart; kill switch < 5 s (v0.3). **Done**, see [Phase 2 report](phase-2-report.md) |
+| **3 Memory, context, multi-agent** | Project Aurora status assessment end to end; public alpha and demo video. **Done** (demo video storyboarded, recording is yours), see [Phase 3 report](phase-3-report.md) |
+| **4 Hardening and evaluation** | Red-team suite (ASI01 to ASI10) blocked or escalated; evals in CI (v0.9). **Done**, see [Phase 4 report](phase-4-report.md) |
+| **5 Launch and first workloads** | Deployed to AWS from docs in under an hour; two unrelated workloads run unchanged (v1.0). **Done**, see [Phase 5 report](phase-5-report.md). The AWS deployment is written, tested against mocked AWS and documented; a timed run in a real account is the one step left |
 
 ## Phase 1 (done)
 - [x] RS256 run tokens, JWKS, key rotation; RFC 8693-style token exchange for sub-agents (ADR 0005)

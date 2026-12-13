@@ -1,7 +1,7 @@
 # 0014. Human sign-in and "agent AND human" authorization
 
 - Status: accepted
-- Date: 2027-01 (Phase 1)
+- Date: 2026-12-12 (Phase 1)
 
 ## Context
 An agent acting for a person must never reach more than that person could (the confused

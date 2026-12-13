@@ -1,7 +1,7 @@
 # 0023. The workload contract: generic context slots and apply through the API
 
 - Status: accepted
-- Date: 2027-10-03
+- Date: 2026-12-12 (Phase 5)
 
 ## Context
 The second half of the v1.0 gate: "two workloads you did not write the runtime for run on

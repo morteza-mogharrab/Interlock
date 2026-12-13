@@ -10,7 +10,7 @@ check the code against the Decision section. New decisions copy
 | [0002](0002-cedar-for-policy.md) | Cedar for authorization policy | accepted (Phase 1: policies now load from the `policy` table, hot-reloaded; see below) |
 | [0003](0003-mcp-2026-07-28.md) | MCP 2026-07-28 (stateless Streamable HTTP) as the tool protocol | accepted |
 | [0004](0004-approval-is-a-policy-outcome.md) | Human approval is a policy outcome, not agent code | accepted (resumption implemented in Phase 2) |
-| [0005](0005-run-tokens-and-identity.md) | Run tokens and agent identity | accepted; revised 2027-01 (Phase 1) to RS256, JWKS and token exchange |
+| [0005](0005-run-tokens-and-identity.md) | Run tokens and agent identity | accepted; revised in Phase 1 to RS256, JWKS and token exchange |
 | [0006](0006-durable-execution.md) | Durable execution with Temporal | accepted (implemented in Phase 2) |
 | [0007](0007-hash-chained-audit-ledger.md) | Hash-chained, append-only audit ledger | accepted |
 | [0008](0008-opentelemetry-genai.md) | OpenTelemetry GenAI conventions, pinned | accepted |

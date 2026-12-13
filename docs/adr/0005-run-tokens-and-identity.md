@@ -1,7 +1,7 @@
 # 0005. Run tokens and agent identity
 
-- Status: accepted; revised 2027-01 (Phase 1) to RS256, JWKS and token exchange
-- Date: 2026-12-15 (revised in Phase 1)
+- Status: accepted; revised in Phase 1 to RS256, JWKS and token exchange
+- Date: 2026-12-12 (Phase 0, revised in Phase 1)
 
 ## Context
 The gateway must know, for every call: which agent and version, which run, which human

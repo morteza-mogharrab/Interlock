@@ -1,7 +1,7 @@
 # 0019. Anomaly signals stop a misbehaving run
 
 - Status: accepted
-- Date: 2027-08-22
+- Date: 2026-12-12 (Phase 4)
 
 ## Context
 Policy refuses each bad action, but a hijacked agent gets unlimited attempts: it can

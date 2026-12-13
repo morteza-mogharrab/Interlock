@@ -1,7 +1,7 @@
 # 0002. Cedar for authorization policy
 
 - Status: accepted (Phase 1: policies now load from the `policy` table, hot-reloaded; see below)
-- Date: 2026-12-15
+- Date: 2026-12-12 (Phase 0)
 
 ## Context
 Options: Cedar, OPA/Rego, hand-written RBAC. Policies here are read by security and
