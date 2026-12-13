@@ -1,6 +1,6 @@
 [project]
 name = "interlock-gateway"
-version = "0.1.0.dev0"
+version = "1.0.0"
 description = "Interlock mediation gateway: MCP proxy and model gateway with Cedar policy, budgets, audit and tracing"
 requires-python = ">=3.12"
 license = "Apache-2.0"

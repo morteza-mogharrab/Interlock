@@ -19,6 +19,7 @@ from typing import Any, Protocol
 import jwt
 
 from interlock_core.config import Settings
+from interlock_core.keys import DbSigner, Signer
 from interlock_core.models import SigningKey
 
 
@@ -52,7 +53,7 @@ class RunClaims:
 
 def issue_run_token(
     settings: Settings,
-    key: SigningKey,
+    key: Signer | SigningKey,
     *,
     agent_id: str,
     agent_slug: str,
@@ -85,7 +86,8 @@ def issue_run_token(
         payload["scope_tools"] = sorted(scope_tools)
     if parent_run_id:
         payload["act"] = {"sub": f"run:{parent_run_id}"}
-    return jwt.encode(payload, key.private_pem, algorithm="RS256", headers={"kid": key.kid})
+    signer = DbSigner(key) if isinstance(key, SigningKey) else key
+    return signer.sign_jwt(payload)
 
 
 def verify_run_token(settings: Settings, keys: KeyResolver, token: str) -> RunClaims:

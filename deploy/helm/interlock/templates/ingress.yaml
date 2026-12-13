@@ -1,0 +1,35 @@
+{{- if .Values.ingress.enabled }}
+{{- $fullname := include "interlock.fullname" . }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullname }}
+  labels: {{- include "interlock.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          {{- range $path := list "/v1" "/.well-known" "/healthz" "/docs" "/openapi.json" }}
+          - path: {{ $path }}
+            pathType: Prefix
+            backend: { service: { name: {{ $fullname }}-control-plane, port: { name: http } } }
+          {{- end }}
+          {{- range $path := list "/mcp" "/model" "/readyz" }}
+          - path: {{ $path }}
+            pathType: Prefix
+            backend: { service: { name: {{ $fullname }}-gateway, port: { name: http } } }
+          {{- end }}
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: {{ $fullname }}-console, port: { name: http } } }
+{{- end }}

@@ -1,6 +1,6 @@
 [project]
 name = "interlock-agents"
-version = "0.2.0.dev0"
+version = "1.0.0"
 description = "Reference LLM agents that run under Interlock governance"
 requires-python = ">=3.12"
 license = "Apache-2.0"

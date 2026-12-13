@@ -22,6 +22,9 @@ DEV_KEYS = {
     "dev-field": f"field.engineer@{DOMAIN}",
     "dev-borealis": f"pm.borealis@{DOMAIN}",
     "dev-director": f"director@{DOMAIN}",
+    # People the example workloads add (workloads/*/workload.yaml).
+    "dev-procurement": f"procurement.lead@{DOMAIN}",
+    "dev-reviewer": f"code.reviewer@{DOMAIN}",
 }
 
 

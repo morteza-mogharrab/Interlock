@@ -40,6 +40,21 @@ changing code. These rules are not optional.
 - Notifications carry a subject, a console link and non-sensitive facts only (ADR 0018,
   ADR 0019): never tool arguments, results, amounts from arguments, or tokens. Delivery
   is best effort and must never block or fail the action that triggered it.
+- The runtime never knows about a workload (ADR 0023). Nothing in `packages/` may name or
+  import anything in `workloads/`, and workloads use only `interlock-sdk` and the public
+  API. A workload that needs a new policy fact maps it onto an existing context slot. Do
+  not add one-off slots or transforms; changing `CONTEXT_SLOTS` or `TRANSFORMS` is a
+  schema change for a major version.
+- Production backends sit behind settings (ADR 0022): signing `db|kms`, anchors `dir|s3`,
+  rate limits `memory|db`. New code calls `keys.signer(...)`, `admin.anchor_store(...)`
+  and the `Limiter` protocol, never a concrete backend.
+- Deployments keep the Compose isolation. The worker never receives the database URL or
+  any secret beyond its service key and the payload key. Only the gateway receives the
+  model key. Tool servers receive no secrets and reach nothing but their own system.
+  `terraform test` and `tests/test_deploy.py` check this; extend them when you change
+  `deploy/`.
+- Migrations and the seed run on every control-plane replica at start-up, under
+  `lock_schema`. Keep both idempotent.
 - Every new control ships with a red-team case in `evals/redteam/cases.yaml` that points
   at the test performing the attack (ADR 0021). `make redteam` must stay at 100 %.
 
@@ -52,12 +67,21 @@ changing code. These rules are not optional.
   boundaries goes in `tests/test_e2e.py`; anything needing a real Temporal server goes in
   `tests/test_durable.py`, `tests/test_assessment.py` or `tests/test_phase4_durable.py` (set `TEMPORAL_CLI_PATH` or put
   `temporal` on PATH).
-- Console: `console/` (React + TypeScript + Vite). `npm run build` must pass.
+- Console: `console/` (React + TypeScript + Vite). `npm run build` must pass. It is
+  configured at run time (`/config.json`), so never bake URLs into the build.
+- Versions: one version everywhere (`tests/test_deploy.py::test_one_version_everywhere`).
+  A release bumps every `pyproject.toml`, `interlock_core.__version__`, the chart,
+  the Terraform `image_tag` default and `console/package.json`, and adds a `CHANGELOG.md`
+  section.
+- Docs: `docs/` is the documentation site (`make docs`, strict). New pages go into the
+  `nav` in `mkdocs.yml`; links must resolve.
 
 ## Before you say you are done
 ```bash
 make check            # ruff, mypy, pytest
 make redteam          # every red-team case must hold
+make docs             # if you touched docs/
+make deploy-check     # if you touched deploy/ (needs terraform and helm)
 ```
 Report the result honestly, including failures. Update the relevant ADR if a decision
 changed, and `docs/threat-model.md` if a control changed.

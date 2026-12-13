@@ -103,19 +103,34 @@ function SignIn({ error, onDevKey }: { error: string | null; onDevKey: (key: str
       <h1>Interlock</h1>
       <p className="muted">Governed runtime for enterprise AI agents.</p>
       {error && <p className="error">{error}</p>}
-      <button onClick={() => void oidc.signinRedirect()}>Sign in with Keycloak</button>
+      <button onClick={() => void oidc.signinRedirect()}>Sign in</button>
       <details>
-        <summary>Development keys</summary>
-        <p className="muted">Only accepted when the control plane runs in dev mode.</p>
-        <select value={key} onChange={(e) => setKey(e.target.value)}>
-          <option value="dev-pm">dev-pm (operator, Aurora)</option>
-          <option value="dev-lead">dev-lead (approver, Aurora)</option>
-          <option value="dev-director">dev-director (project director, Aurora)</option>
-          <option value="dev-admin">dev-admin (admin)</option>
-          <option value="dev-field">dev-field (operator, engineering)</option>
-          <option value="dev-borealis">dev-borealis (Borealis)</option>
-        </select>
-        <button onClick={() => onDevKey(key)}>Use key</button>
+        <summary>Sign in with a key</summary>
+        <p className="muted">
+          Development and trial keys only: refused when the control plane runs in production.
+        </p>
+        <input
+          aria-label="Sign-in key"
+          list="dev-keys"
+          type="text"
+          spellCheck={false}
+          autoComplete="off"
+          value={key}
+          onChange={(e) => setKey(e.target.value.trim())}
+        />
+        <datalist id="dev-keys">
+          <option value="dev-pm">operator, Aurora</option>
+          <option value="dev-lead">approver, Aurora</option>
+          <option value="dev-director">project director, Aurora</option>
+          <option value="dev-procurement">procurement lead, Bid Intelligence</option>
+          <option value="dev-reviewer">code reviewer, coding factory</option>
+          <option value="dev-admin">admin</option>
+          <option value="dev-field">operator, engineering</option>
+          <option value="dev-borealis">Borealis</option>
+        </datalist>
+        <button disabled={!key} onClick={() => onDevKey(key)}>
+          Use key
+        </button>
       </details>
     </div>
   );

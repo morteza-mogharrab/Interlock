@@ -1,0 +1,11 @@
+{
+  "_comment": "Test cases for calcs/flow.py. The factory agent runs them in Interlock's code sandbox.",
+  "module": "calcs/flow.py",
+  "cases": [
+    {"call": "reynolds", "args": [1000, 2.0, 0.1, 0.001], "expect": 200000.0},
+    {"call": "friction_factor", "args": [1000], "expect": 0.064},
+    {"call": "friction_factor", "args": [2000], "expect": 0.032},
+    {"call": "friction_factor", "args": [100000, 0.000045, 0.1], "expect": 0.0202, "tolerance": 0.0005},
+    {"call": "pressure_drop", "args": [0.02, 100, 0.1, 1000, 2.0], "expect": 40000.0}
+  ]
+}

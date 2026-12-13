@@ -1,0 +1,57 @@
+# Bid Intelligence on Interlock. Apply with:
+#   uv run interlock-admin apply workloads/bid-intelligence/workload.yaml \
+#     --control-plane http://localhost:8000 --token dev-admin
+name: bid-intelligence
+
+projects:
+  - code: BID-2027
+    name: Bid Intelligence, 2027 procurement (synthetic)
+    classification: confidential
+
+people:
+  # The buyer who asks for evaluations (the same person as the Aurora PM in the dev stack).
+  - email: pm.aurora@aurora-energy.example
+    projects: [BID-2027]
+    disciplines: [procurement]
+  - email: procurement.lead@aurora-energy.example
+    display_name: Procurement Lead (synthetic)
+    roles: [approver, procurement_lead, viewer]
+    projects: [BID-2027]
+    disciplines: [procurement]
+  - email: director@aurora-energy.example
+    projects: [BID-2027]
+
+tool_servers:
+  bids:
+    url: ${BIDS_URL:-http://bids:9201/mcp}
+    tools:
+      list_rfqs:
+        risk: read
+        context:
+          target_project: {from_arg: project, transform: upper}
+      read_rfq:
+        risk: read
+        context:
+          target_project: {from_arg: project, transform: upper}
+      recommend_award:
+        risk: write
+        context:
+          target_project: {from_arg: project, transform: upper}
+          item: {from_arg: vendor_id, transform: upper}
+          amount: {from_arg: amount, transform: int}
+          currency: {from_arg: currency, transform: upper}
+
+policies:
+  - {name: guard/40-bids, kind: guard, file: policies/guard.cedar}
+  - {name: approval/40-bids, kind: approval, file: policies/approval.cedar}
+
+agents:
+  - slug: bid-analyst
+    display_name: Bid analyst
+    description: Scores vendor bids against an RFQ's criteria and recommends an award.
+    owner: procurement.lead@aurora-energy.example
+    sponsor: director@aurora-energy.example
+    version:
+      allowed_tools: [bids/list_rfqs, bids/read_rfq, bids/recommend_award]
+      allowed_projects: [BID-2027]
+      models: []

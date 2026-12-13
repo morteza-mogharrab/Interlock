@@ -1,6 +1,6 @@
 [project]
 name = "interlock-workspace"
-version = "0.0.1"
+version = "1.0.0"
 description = "Interlock: a self-hosted, governed runtime for enterprise AI agents (workspace root)"
 requires-python = ">=3.12"
 readme = "README.md"
@@ -22,13 +22,25 @@ dev = [
     "mypy>=1.13",
     "uvicorn>=0.32",
     "pyyaml>=6.0",
+    "moto[kms,s3]>=5.0",
+]
+# The documentation site (make docs). Not installed by default.
+docs = [
+    "mkdocs>=1.6,<2",
+    "mkdocs-material>=9.5,<10",
+]
+# Outside workloads (v1.0 gate): installed for tests and demos, never by the runtime image.
+workloads = [
+    "interlock-workload-bids",
+    "interlock-workload-factory",
 ]
 
 [tool.uv]
 package = false
+default-groups = ["dev", "workloads"]
 
 [tool.uv.workspace]
-members = ["packages/*"]
+members = ["packages/*", "workloads/*"]
 
 [tool.uv.sources]
 interlock-core = { workspace = true }
@@ -37,6 +49,8 @@ interlock-control-plane = { workspace = true }
 interlock-sdk = { workspace = true }
 interlock-tools = { workspace = true }
 interlock-agents = { workspace = true }
+interlock-workload-bids = { workspace = true }
+interlock-workload-factory = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -49,7 +63,8 @@ markers = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["packages/*/src", "tests", "scripts"]
+src = ["packages/*/src", "workloads/*/src", "tests", "scripts"]
+extend-exclude = ["workloads/coding-factory/src/interlock_workload_factory/repo"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF"]
@@ -64,6 +79,6 @@ ignore = ["S101", "S105", "S106", "RUF012"]
 python_version = "3.12"
 strict = true
 ignore_missing_imports = true
-files = ["packages/interlock-core/src", "packages/interlock-gateway/src", "packages/interlock-control-plane/src", "packages/interlock-sdk/src", "packages/interlock-tools/src", "packages/interlock-agents/src"]
-mypy_path = ["packages/interlock-core/src", "packages/interlock-gateway/src", "packages/interlock-control-plane/src", "packages/interlock-sdk/src", "packages/interlock-tools/src", "packages/interlock-agents/src"]
+files = ["packages/interlock-core/src", "packages/interlock-gateway/src", "packages/interlock-control-plane/src", "packages/interlock-sdk/src", "packages/interlock-tools/src", "packages/interlock-agents/src", "workloads/bid-intelligence/src", "workloads/coding-factory/src"]
+mypy_path = ["packages/interlock-core/src", "packages/interlock-gateway/src", "packages/interlock-control-plane/src", "packages/interlock-sdk/src", "packages/interlock-tools/src", "packages/interlock-agents/src", "workloads/bid-intelligence/src", "workloads/coding-factory/src"]
 explicit_package_bases = true

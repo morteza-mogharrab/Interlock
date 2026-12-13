@@ -13,7 +13,7 @@ Temporal tests against a real dev server with the worker as a separate process; 
 
 | Gate clause | Proved by |
 | --- | --- |
-| Every ASI risk has attacks that are blocked or escalated | [evals/redteam/cases.yaml](../evals/redteam/cases.yaml): 62 cases, each naming the test that performs the attack; `scripts/redteam.py --require-all` fails on a missing, skipped or failing case; `tests/test_catalogue.py` requires at least five per risk and checks every pointer resolves |
+| Every ASI risk has attacks that are blocked or escalated | `evals/redteam/cases.yaml`: 62 cases, each naming the test that performs the attack; `scripts/redteam.py --require-all` fails on a missing, skipped or failing case; `tests/test_catalogue.py` requires at least five per risk and checks every pointer resolves |
 | Model-written code cannot escape (ASI05) | `test_hardening.py::test_sandbox_refuses_network_files_processes_and_imports`, `test_sandbox_enforces_time_memory_and_size`, `test_code_tool_through_the_gateway`; `test_redteam.py::test_sandboxed_code_sees_no_secrets`, `test_sandboxed_code_cannot_spawn_signal_or_escape` |
 | A hijacked agent is stopped and someone is told (ASI01, ASI10) | `test_hardening.py::test_a_run_that_keeps_getting_denied_is_stopped`, `test_repeated_stops_flag_the_agent_and_can_suspend_it`, `test_occasional_denials_do_not_stop_a_run`; `test_phase4_durable.py::test_phase4_demo_script` (the seventh attempt is refused before policy, run cancelled with `stop_reason: anomaly`, owner notified) |
 | Oversized and poisoned payloads (ASI01, ASI08) | `test_hardening.py::test_oversized_requests_are_refused`, `test_oversized_results_are_withheld`, `test_injection_in_tool_results_is_flagged_not_hidden` |

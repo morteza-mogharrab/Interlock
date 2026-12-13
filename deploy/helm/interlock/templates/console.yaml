@@ -1,0 +1,52 @@
+{{- $fullname := include "interlock.fullname" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-console
+  labels: {{- include "interlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: console
+spec:
+  replicas: {{ .Values.console.replicas }}
+  selector:
+    matchLabels: {{- include "interlock.selector" (list . "console") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "interlock.selector" (list . "console") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "interlock.fullname" . }}-restricted
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        runAsUser: 101   # nginx-unprivileged
+        runAsGroup: 101
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: console
+          image: {{ printf "%s:%s" .Values.image.consoleRepository (include "interlock.tag" .) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            # Read at start-up into /config.json and the Content-Security-Policy header.
+            - name: INTERLOCK_CP_URL
+              value: {{ .Values.publicUrl | quote }}
+            - name: INTERLOCK_OIDC_AUTHORITY
+              value: {{ .Values.auth.oidc.issuer | default (printf "%s/no-oidc" .Values.publicUrl) | quote }}
+            - name: INTERLOCK_OIDC_CLIENT_ID
+              value: {{ .Values.auth.oidc.consoleClientId | quote }}
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /, port: http }
+          resources: {{- toYaml .Values.console.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: { sizeLimit: 32Mi } }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-console
+  labels: {{- include "interlock.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "interlock.selector" (list . "console") | nindent 4 }}
+  ports: [{ name: http, port: 8080, targetPort: http }]

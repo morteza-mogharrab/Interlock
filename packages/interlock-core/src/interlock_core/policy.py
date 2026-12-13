@@ -13,6 +13,7 @@ resource (a ``Tool`` or a ``Model``). Every policy needs a unique ``@id("...")``
 from __future__ import annotations
 
 import json
+import posixpath
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -197,10 +198,24 @@ class PolicyEngine:
                     continue
                 value = value.upper()
             elif transform == "int":
+                if isinstance(value, bool):
+                    continue
                 try:
                     value = int(value)
                 except (TypeError, ValueError):
                     continue
+            elif transform == "lower":
+                if not isinstance(value, str):
+                    continue
+                value = value.lower()
+            elif transform == "path":
+                value = _clean_path(value)
+                if value is None:
+                    continue
+            elif transform == "set":
+                if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                    continue
+                value = sorted({v.strip().lower() for v in value if v.strip()})
             elif not isinstance(value, str | int | bool):
                 continue  # only scalars reach policy; anything else fails closed
             out[attr] = value
@@ -313,6 +328,51 @@ class PolicyEngine:
 
 def _esc(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+# What a tool's context_map may fill and how (validated when a tool server is registered).
+TRANSFORMS = frozenset({"email_domain", "upper", "lower", "int", "path", "set"})
+CONTEXT_SLOTS = frozenset(
+    {
+        "target_project",
+        "recipient_domain",
+        "amount_usd",
+        "amount_cad",
+        "amount",
+        "currency",
+        "item",
+        "category",
+        "labels",
+    }
+)
+
+
+def validate_context_map(context_map: dict[str, Any]) -> list[str]:
+    """Problems with a tool's context_map; empty when it is usable."""
+    problems = []
+    for attr, rule in context_map.items():
+        if attr not in CONTEXT_SLOTS:
+            problems.append(f"{attr!r} is not a context slot (allowed: {sorted(CONTEXT_SLOTS)})")
+            continue
+        if not isinstance(rule, dict) or not isinstance(rule.get("from_arg"), str):
+            problems.append(f"{attr!r} needs a from_arg naming the tool argument")
+            continue
+        transform = rule.get("transform")
+        if transform is not None and transform not in TRANSFORMS:
+            problems.append(f"{attr!r}: unknown transform {transform!r}")
+        if attr == "labels" and transform != "set":
+            problems.append("'labels' is a set: use transform 'set'")
+    return problems
+
+
+def _clean_path(value: Any) -> str | None:
+    """A repository-relative path, normalised; anything escaping the root is dropped."""
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        return None
+    norm = posixpath.normpath(value.strip().replace("\\", "/")).lstrip("/")
+    if norm in ("", ".") or norm == ".." or norm.startswith("../"):
+        return None
+    return norm
 
 
 def _email_domain(value: Any) -> str | None:

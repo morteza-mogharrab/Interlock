@@ -1,4 +1,4 @@
-// Interlock Cedar schema (Phase 4).
+// Interlock Cedar schema (v1.0).
 // Validated against every policy at gateway start-up, on every policy change, and in CI.
 namespace Interlock {
   type RequestContext = {
@@ -11,6 +11,13 @@ namespace Interlock {
     recipient_domain?: String, // derived by the gateway from tool arguments (email tools)
     amount_usd?: Long,         // derived by the gateway from tool arguments (commitment tools)
     amount_cad?: Long,         // derived from change-order amounts (delegation of authority)
+    // Generic slots for workloads (v1.0 contract, docs/concepts.md). A tool's context_map
+    // fills them from its arguments, so new workloads need no schema or runtime change.
+    amount?: Long,             // any whole-unit amount (transform "int")
+    currency?: String,         // e.g. "CAD" (transform "upper")
+    item?: String,             // the thing acted on: a vendor id, a file path ("path")
+    category?: String,         // a kind or class (transform "lower")
+    labels?: Set<String>,      // a list argument as a set (transform "set")
   };
 
   entity User = {

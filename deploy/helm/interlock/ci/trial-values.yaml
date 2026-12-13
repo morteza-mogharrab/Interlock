@@ -1,0 +1,20 @@
+# Self-contained evaluation install (kind, k3d, minikube, or a sandbox cluster):
+#   helm install interlock deploy/helm/interlock -f deploy/helm/interlock/ci/trial-values.yaml
+# Synthetic data and generated keys only. CI renders and lints the chart with this file.
+image:
+  repository: ghcr.io/OWNER/interlock
+  consoleRepository: ghcr.io/OWNER/interlock-console
+  workloadsRepository: ghcr.io/OWNER/interlock-workloads
+trialMode: true
+publicUrl: http://localhost:5173
+secrets:
+  create: true
+postgres:
+  enabled: true
+temporal:
+  dev:
+    enabled: true
+anchors:
+  backend: dir
+workloads:
+  enabled: true

@@ -4,20 +4,23 @@
     interlock-admin verify-anchors [--dir ...]   check every anchor against the ledger
     interlock-admin rotate-key                   start signing run tokens with a new key
     interlock-admin seed                         (re)seed the synthetic tenant
+    interlock-admin apply workload.yaml          apply a workload through the API (v1.0)
 
 Why anchors: the hash chain proves no row was changed *relative to the rows after it*,
 but someone with database access could rewrite the whole tail and recompute hashes. A
-signed anchor taken periodically and stored outside the database (Phase 5: S3 Object
-Lock) pins the chain head at a point in time, so a rewritten tail no longer matches.
+signed anchor taken periodically and stored outside the database (in production, an S3
+bucket with Object Lock: INTERLOCK_ANCHOR_BACKEND=s3) pins the chain head at a point in
+time, so a rewritten tail no longer matches.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +31,7 @@ from sqlalchemy.orm import Session
 from interlock_core import audit
 from interlock_core.config import Settings, get_settings
 from interlock_core.db import make_engine, make_session_factory, session_scope
-from interlock_core.keys import JwksVerifierKeys, active_key, generate_signing_key, jwks
+from interlock_core.keys import JwksVerifierKeys, generate_signing_key, jwks, signer
 from interlock_core.models import AuditEvent, SigningKey
 
 ANCHOR_TYPE = "interlock-audit-anchor+jwt"
@@ -46,7 +49,6 @@ def create_anchor(s: Session, settings: Settings, directory: Path) -> dict[str, 
         raise SystemExit(
             f"refusing to anchor a broken chain (first bad seq {result.first_bad_seq})"
         )
-    key = active_key(s)
     claims = {
         "iss": settings.token_issuer,
         "sub": "audit-chain",
@@ -56,22 +58,90 @@ def create_anchor(s: Session, settings: Settings, directory: Path) -> dict[str, 
         "hash": head.hash,
         "events": count,
     }
-    token = jwt.encode(
-        claims, key.private_pem, algorithm="RS256", headers={"kid": key.kid, "typ": ANCHOR_TYPE}
-    )
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"anchor-{head.seq:010d}.jwt"
-    path.write_text(token + "\n")
-    return {"file": str(path), **claims}
+    token = signer(s, settings).sign_jwt(claims, headers={"typ": ANCHOR_TYPE})
+    name = f"anchor-{head.seq:010d}.jwt"
+    where = anchor_store(settings, directory).put(name, token)
+    return {"file": where, **claims}
 
 
-def verify_anchors(s: Session, directory: Path) -> list[dict[str, Any]]:
-    keys = JwksVerifierKeys(static=jwks(s))
+class DirAnchors:
+    """Anchors as files in a directory (dev, or a volume you back up elsewhere)."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+
+    def put(self, name: str, token: str) -> str:
+        self.directory.mkdir(parents=True, exist_ok=True)
+        path = self.directory / name
+        path.write_text(token + "\n")
+        return str(path)
+
+    def items(self) -> list[tuple[str, str]]:
+        return [
+            (p.name, p.read_text().strip()) for p in sorted(self.directory.glob("anchor-*.jwt"))
+        ]
+
+
+class S3Anchors:
+    """Anchors in S3 with Object Lock (compliance mode): write once, and nobody can delete
+    or overwrite them before the retention date, not even the account root (ADR 0022)."""
+
+    def __init__(self, bucket: str, prefix: str, retention_days: int, client: Any) -> None:
+        self.bucket, self.prefix, self.days, self._s3 = bucket, prefix, retention_days, client
+
+    def put(self, name: str, token: str) -> str:
+        key = f"{self.prefix}{name}"
+        self._s3.put_object(
+            Bucket=self.bucket,
+            Key=key,
+            Body=(token + "\n").encode(),
+            ContentType="application/jwt",
+            ObjectLockMode="COMPLIANCE",
+            ObjectLockRetainUntilDate=datetime.now(UTC) + timedelta(days=self.days),
+            ChecksumAlgorithm="SHA256",
+        )
+        return f"s3://{self.bucket}/{key}"
+
+    def items(self) -> list[tuple[str, str]]:
+        out = []
+        pages = self._s3.get_paginator("list_objects_v2").paginate(
+            Bucket=self.bucket, Prefix=self.prefix
+        )
+        for page in pages:
+            for obj in page.get("Contents", []):
+                name = obj["Key"][len(self.prefix) :]
+                if name.startswith("anchor-") and name.endswith(".jwt"):
+                    body = self._s3.get_object(Bucket=self.bucket, Key=obj["Key"])["Body"]
+                    out.append((name, body.read().decode().strip()))
+        return sorted(out)
+
+
+def anchor_store(settings: Settings, directory: Path, client: Any = None) -> DirAnchors | S3Anchors:
+    if settings.anchor_backend == "s3":
+        if not settings.anchor_s3_bucket:
+            raise SystemExit("INTERLOCK_ANCHOR_BACKEND=s3 needs INTERLOCK_ANCHOR_S3_BUCKET")
+        if client is None:
+            import boto3
+
+            client = boto3.client("s3", region_name=settings.aws_region or None)
+        return S3Anchors(
+            settings.anchor_s3_bucket,
+            settings.anchor_s3_prefix,
+            settings.anchor_retention_days,
+            client,
+        )
+    return DirAnchors(directory)
+
+
+def verify_anchors(
+    s: Session, directory: Path, settings: Settings | None = None
+) -> list[dict[str, Any]]:
+    settings = settings or get_settings()
+    keys = JwksVerifierKeys(static=jwks(s, settings))
     chain = audit.verify_chain(s)
     out: list[dict[str, Any]] = []
-    for path in sorted(directory.glob("anchor-*.jwt")):
-        token = path.read_text().strip()
-        entry: dict[str, Any] = {"file": path.name}
+    for name, token in anchor_store(settings, directory).items():
+        entry: dict[str, Any] = {"file": name}
         try:
             claims = jwt.decode(
                 token,
@@ -105,6 +175,24 @@ def rotate_key(s: Session) -> str:
     return key.kid
 
 
+def _apply(args: argparse.Namespace) -> None:
+    import httpx
+
+    from interlock_control_plane.workload import WorkloadError, apply
+
+    if not args.control_plane or not args.token:
+        sys.exit(
+            "apply needs --control-plane and --token (or INTERLOCK_CP_URL, INTERLOCK_ADMIN_TOKEN)"
+        )
+    headers = {"Authorization": f"Bearer {args.token}"}
+    with httpx.Client(base_url=args.control_plane, headers=headers, timeout=30) as http:
+        try:
+            report = apply(args.manifest, http, approve_manifests=args.approve_manifests)
+        except WorkloadError as exc:
+            sys.exit(f"apply failed: {exc}")
+    print("\n".join(report.lines()))
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="interlock-admin")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -113,7 +201,23 @@ def main(argv: list[str] | None = None) -> None:
         p.add_argument("--dir", default=None, help="anchor directory (INTERLOCK_ANCHOR_DIR)")
     sub.add_parser("rotate-key")
     sub.add_parser("seed")
+    p = sub.add_parser("apply", help="apply a workload manifest through the control-plane API")
+    p.add_argument("manifest", type=Path)
+    p.add_argument("--control-plane", default=os.environ.get("INTERLOCK_CP_URL", ""))
+    p.add_argument(
+        "--token",
+        default=os.environ.get("INTERLOCK_ADMIN_TOKEN", ""),
+        help="an admin's bearer token (OIDC access token or dev key); INTERLOCK_ADMIN_TOKEN",
+    )
+    p.add_argument(
+        "--approve-manifests",
+        action="store_true",
+        help="approve tool manifests the gateway has observed but nobody approved yet",
+    )
     args = parser.parse_args(argv)
+    if args.cmd == "apply":
+        _apply(args)
+        return
 
     settings = get_settings()
     factory = make_session_factory(make_engine(settings.database_url))
@@ -122,7 +226,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.cmd == "anchor":
             print(json.dumps(create_anchor(s, settings, directory), indent=2))
         elif args.cmd == "verify-anchors":
-            results = verify_anchors(s, directory)
+            results = verify_anchors(s, directory, settings)
             for r in results:
                 print(
                     ("OK   " if r["ok"] else "FAIL ")
@@ -130,7 +234,7 @@ def main(argv: list[str] | None = None) -> None:
                     + ("" if r["ok"] else f"  {r['reason']}")
                 )
             if not results:
-                print(f"no anchors in {directory}")
+                print("no anchors found")
             if not all(r["ok"] for r in results):
                 sys.exit(1)
         elif args.cmd == "rotate-key":

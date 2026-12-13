@@ -3,7 +3,7 @@
 Mapped to the [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/top-10-for-agentic-applications-2026/).
 The "Status" column marks what is enforced and tested in this repository today; later
 phases are planned controls, not claims. The red-team catalogue
-([evals/redteam/cases.yaml](../evals/redteam/cases.yaml)) has at least five automated
+(`evals/redteam/cases.yaml`) has at least five automated
 cases per risk, run in CI by `scripts/redteam.py --require-all`.
 
 ## Assets
@@ -37,7 +37,7 @@ run-token signing keys; agent definitions, users and policies.
 | ASI09 Human-Agent Trust Exploitation | Approver rubber-stamps own agent's request; agent swaps the arguments after approval; an old approval is replayed | Console inbox shows raw arguments and their hash; grants bound to argument hash, single use, expiring; separation of duties; approver must be on the project; delegation of authority by amount, with reminders and escalation; hard limit above CAD 1M; policy simulator before changes | Phase 1 (SoD); Phase 2 (grants, inbox); Phase 3 (DoA) | `test_approvals_enforce_separation_of_duties`, `test_grant_is_bound_to_the_exact_arguments`, `test_approved_call_runs_once_with_its_grant`, `test_doa.py` |
 | ASI10 Rogue Agents | Compromised or drifting agent | Immutable versions; registry re-check on every call; suspend; signed audit anchors. Anomaly signal: a deny burst stops the run (`run/auto-stop`) and notifies the owner; repeated stops flag the agent (`agent/anomaly`) and, when `INTERLOCK_ANOMALY_AUTO_SUSPEND=true`, suspend it (ADR 0019) | Phase 1 (anchors); Phase 4 (anomaly) | `test_finished_run_token_is_refused`, `test_admin.py`, `test_hardening.py::test_a_run_that_keeps_getting_denied_is_stopped`, `test_repeated_stops_flag_the_agent_and_can_suspend_it` |
 
-## Known gaps after Phase 4 (accepted, tracked)
+## Known gaps after v1.0 (accepted, tracked)
 - Memory flags are heuristics (regular expressions). They help a reviewer; they are not
   a classifier, and a careful attacker can write a planted "fact" without them. The
   control is the human review and separation of duties, not the flags.
@@ -45,26 +45,51 @@ run-token signing keys; agent definitions, users and policies.
   Provenance links back to the proposing run and document so it can be checked.
 - Notifications go to a local outbox or one Slack-compatible webhook. They are best
   effort (a failed delivery is logged, never retried, and never blocks the action) and
-  carry no tool arguments, only a link to the console. Email delivery and retries are
-  Phase 5.
+  carry no tool arguments, only a link to the console. Email delivery and retries are on the
+  post-1.0 backlog.
 - Escalation defaults to `admin` for the largest change orders; organisations should
   point `@escalate_to` at a business role.
 
-- Signing keys are stored in Postgres (encrypted at rest only by the volume). Phase 5:
-  AWS KMS. The Temporal payload key and the worker service key come from environment
-  variables; Phase 5 moves them to a secrets manager and rotates them.
-- Rate limits are per gateway process (in memory); several gateway replicas each allow
-  the full rate. Phase 5: shared limiter.
-- The Compose Temporal server is the in-memory dev server: workflows survive worker
-  restarts, not a restart of the Temporal container. Production: Temporal cluster or
-  Temporal Cloud with mTLS (Phase 5).
+- **Production backends (closed in v1.0, ADR 0022).**
+    - KMS signs run tokens and anchors.
+    - Anchors go to S3 Object Lock in compliance mode.
+    - Gateway replicas share one rate limit.
+    - Temporal Cloud is supported over TLS with an API key.
+    - The payload key, the worker key and the model key come from Secrets Manager or a
+      Kubernetes Secret.
+
+  The laptop stack still uses the development versions. It keeps keys in Postgres, a
+  per-process limiter, local anchors and the in-memory Temporal dev server.
+- **Rotation is manual.** The Temporal payload key and the worker service key are
+  generated once per deployment. Rotating the payload key needs a decoder for old history
+  that does not exist yet. The worker key can be rotated by updating the secret and
+  restarting the control plane and the workers together.
+- **The deployments have not run in a real account or cluster from CI.** They are
+  checked in three ways:
+    - `terraform test` against mocked providers, including one mocked apply;
+    - `helm template` with kubeconform;
+    - property tests on the rendered manifests.
+
+  Those checks prove that expressions evaluate, the manifests are valid and the isolation
+  properties hold. They do not prove that AWS accepts every argument.
+- **Helm NetworkPolicies need an enforcing CNI.** On a cluster without one, the policies
+  are accepted and do nothing. The chart cannot detect this, and the operating guide says
+  so.
+- **A trial deployment is protected by its random keys and `allowed_cidrs` only.** It
+  runs on HTTP unless a certificate is given. It is for synthetic data, which the guide
+  and the example tfvars both say.
+- **Workload manifests merge people and never remove access.** Taking someone off a
+  workload, or offboarding them, goes through the identity provider and the users API.
+- **Admin tokens can reshape the registry over HTTP.** This covers projects, tool
+  servers, policies and agents. That was already true for policies and agents before
+  v1.0. Every change is audited under the admin's name, and production admins sign in
+  with OIDC.
 - Idempotency covers tools called through the gateway with a key. A tool that does its
   own retries to a third party still needs its own idempotency there (the email tool
   deduplicates by key as an example).
 - Kill switch latency is bounded by the caller cache (2 s default) per gateway process.
 - Trust-on-first-use for tool manifests is on in the dev stack; production must turn it
   off (`INTERLOCK_TOOL_MANIFEST_TOFU=false`).
-- Anchors are written to a local volume; Phase 5 writes them to S3 Object Lock.
 - gVisor is an overlay (`make up-gvisor`), not the default, because it needs `runsc`
   installed on the host (Docker Desktop on macOS does not ship it). Without it the code
   sandbox relies on the process limits, the audit hook and the network with no route out.
@@ -74,11 +99,11 @@ run-token signing keys; agent definitions, users and policies.
   hooks can be bypassed by code that reaches interpreter internals. The boundary is the
   process (rlimits, no environment, no secrets), the container and the network.
 - Anomaly detection counts denials only. Spend spikes, unusual tool sequences and
-  cross-run patterns are Phase 5. The counts are read from the audit table, so they work
+  cross-run patterns are on the post-1.0 backlog. The counts are read from the audit table, so they work
   across gateway replicas, but the thresholds are global settings, not per agent.
 - Injection flags in tool results are regular expressions, like the memory flags: they
   point a reviewer at risky content; they do not decide anything.
 - The red-team suite exercises the controls with scripted attacks and the deterministic
-  mock model. It is not a substitute for an external penetration test (Phase 5).
+  mock model. It is not a substitute for an external penetration test, which is on the post-1.0 backlog because it needs a deployed stack and an outside tester.
 - The console keeps the access token in sessionStorage; a strict CSP limits script
   sources, but an XSS bug in the console would expose the current session's token.

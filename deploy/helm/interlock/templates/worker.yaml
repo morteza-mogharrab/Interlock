@@ -1,0 +1,46 @@
+{{- $fullname := include "interlock.fullname" . }}
+# Runs durable agent runs. Like the agents network in Compose it holds two secrets, its
+# control-plane service key and the workflow payload key: no database, no model or tool
+# credentials. NetworkPolicies let it reach the control plane, the gateway and Temporal.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-worker
+  labels: {{- include "interlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  selector:
+    matchLabels: {{- include "interlock.selector" (list . "worker") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "interlock.selector" (list . "worker") | nindent 8 }}
+        interlock/net-agents: "true"
+        interlock/net-temporal: "true"
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "interlock.fullname" . }}-restricted
+      automountServiceAccountToken: false
+      {{- include "interlock.podSecurity" . | nindent 6 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: worker
+          image: {{ include "interlock.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["interlock-worker"]
+          env:
+            - name: INTERLOCK_ENVIRONMENT
+              value: {{ ternary "trial" "production" .Values.trialMode }}
+            - name: INTERLOCK_CP_URL
+              value: {{ printf "http://%s-control-plane:8000" $fullname | quote }}
+            - name: INTERLOCK_GATEWAY_URL
+              value: {{ printf "http://%s-gateway:8080" $fullname | quote }}
+            - { name: OTEL_SDK_DISABLED, value: "true" }
+            {{- include "interlock.temporalEnv" . | nindent 12 }}
+          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: { medium: Memory, sizeLimit: 64Mi } }]

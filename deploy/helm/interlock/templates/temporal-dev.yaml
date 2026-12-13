@@ -1,0 +1,48 @@
+{{- if .Values.temporal.dev.enabled }}
+{{- $fullname := include "interlock.fullname" . }}
+# Temporal dev server, in memory: evaluation only. Production uses a Temporal cluster or
+# Temporal Cloud (temporal.address).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-temporal
+  labels: {{- include "interlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: temporal
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "interlock.selector" (list . "temporal") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "interlock.selector" (list . "temporal") | nindent 8 }}
+        interlock/temporal-server: "true"
+    spec:
+      serviceAccountName: {{ $fullname }}-restricted
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: temporal
+          image: {{ .Values.temporal.dev.image }}
+          args: ["server", "start-dev", "--ip", "0.0.0.0", "--log-level", "warn", "--headless"]
+          ports: [{ name: grpc, containerPort: 7233 }]
+          readinessProbe:
+            tcpSocket: { port: grpc }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-temporal
+  labels: {{- include "interlock.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "interlock.selector" (list . "temporal") | nindent 4 }}
+  ports: [{ name: grpc, port: 7233, targetPort: grpc }]
+{{- end }}

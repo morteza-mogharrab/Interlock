@@ -1,6 +1,6 @@
 [project]
 name = "interlock-tools"
-version = "0.1.0.dev0"
+version = "1.0.0"
 description = "Reference MCP tool servers for Interlock (documents, email, sql, changes, code)"
 requires-python = ">=3.12"
 license = "Apache-2.0"

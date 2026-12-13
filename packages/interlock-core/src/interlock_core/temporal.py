@@ -64,10 +64,20 @@ def data_converter(settings: Settings) -> DataConverter:
 async def connect(settings: Settings) -> Client:
     if not settings.temporal_address:
         raise RuntimeError("durable runs need INTERLOCK_TEMPORAL_ADDRESS")
+    if settings.temporal_api_key:
+        # Temporal Cloud: API key over TLS (ADR 0022).
+        return await Client.connect(
+            settings.temporal_address,
+            namespace=settings.temporal_namespace,
+            data_converter=data_converter(settings),
+            api_key=settings.temporal_api_key,
+            tls=True,
+        )
     return await Client.connect(
         settings.temporal_address,
         namespace=settings.temporal_namespace,
         data_converter=data_converter(settings),
+        tls=settings.temporal_tls,
     )
 
 

@@ -1,0 +1,159 @@
+# Interlock Helm chart (v1.0). docs/operating/kubernetes.md explains every section.
+#
+# Two shapes:
+#   evaluation   trialMode: true, postgres.enabled: true, temporal.dev.enabled: true
+#                (helm install interlock deploy/helm/interlock -f deploy/helm/interlock/ci/trial-values.yaml)
+#   production   an external Postgres and Temporal, OIDC, secrets you create yourself
+
+image:
+  repository: ghcr.io/OWNER/interlock          # runtime target of the Dockerfile
+  consoleRepository: ghcr.io/OWNER/interlock-console
+  workloadsRepository: ghcr.io/OWNER/interlock-workloads
+  tag: ""                                      # defaults to the chart's appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Generated development sign-in keys and the synthetic Aurora Energy demo. Evaluation only:
+# never with real data. When false, people sign in with OIDC and the seed creates only
+# the tenant and auth.bootstrapAdmin.
+trialMode: false
+
+# Public URL people use for the console and the API (the ingress host).
+publicUrl: http://localhost:8080
+
+auth:
+  oidc:
+    issuer: ""                      # e.g. https://login.microsoftonline.com/<tenant>/v2.0
+    jwksUrl: ""
+    audience: interlock-control-plane
+    consoleClientId: interlock-console
+  bootstrapAdmin: ""                # email of the first admin (OIDC sign-in)
+
+model:
+  provider: mock                    # mock | anthropic (key in secrets: anthropic-api-key)
+
+database:
+  # postgresql+psycopg://USER@HOST:5432/DB (no password: it comes from the secret).
+  url: ""
+
+temporal:
+  address: ""                       # host:7233, or Temporal Cloud's endpoint
+  namespace: default
+  tls: false                        # true for Temporal Cloud (implied by an API key)
+  dev:
+    enabled: false                  # in-memory Temporal dev server, evaluation only
+    image: temporalio/temporal:1.10.2
+
+# Production backends (ADR 0022)
+signing:
+  backend: db                       # db | kms
+  kmsKeyIds: ""                     # active first, then retired keys
+  awsRegion: ""
+anchors:
+  backend: dir                      # dir | s3
+  s3Bucket: ""
+  s3Prefix: anchors/
+  retentionDays: 2557
+  schedule: "17 * * * *"            # CronJob that signs an anchor of the audit chain
+rateLimit:
+  backend: db                       # db: gateway replicas share one limit
+
+notifications:
+  mode: outbox                      # outbox | webhook
+  webhookUrl: ""
+
+# Secrets. Either let the chart create them (evaluation), or point at a Secret you manage
+# (External Secrets, Sealed Secrets, ...). Keys the chart reads:
+#   database-password, worker-api-key, temporal-payload-key (64 hex chars),
+#   dev-api-keys (trial only), anthropic-api-key (optional), temporal-api-key (optional)
+secrets:
+  create: false
+  existingSecret: ""
+  # Only used when create is true. Empty values are generated on first install and kept on
+  # upgrade.
+  values:
+    databasePassword: ""
+    workerApiKey: ""
+    temporalPayloadKey: ""
+    devApiKeys: ""
+    anthropicApiKey: ""
+    temporalApiKey: ""
+
+# Service account for the control plane and gateway. On EKS, annotate it for IRSA or Pod
+# Identity with a role that may kms:Sign/GetPublicKey and s3:PutObject on the anchor bucket.
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+controlPlane:
+  replicas: 2
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 1Gi }
+gateway:
+  replicas: 2
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 1Gi }
+worker:
+  replicas: 2
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 1Gi }
+console:
+  replicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 128Mi }
+
+tools:
+  documents: { enabled: true, port: 9101, command: interlock-tool-documents }
+  email: { enabled: true, port: 9102, command: interlock-tool-email }
+  sql: { enabled: true, port: 9103, command: interlock-tool-sql }
+  changes: { enabled: true, port: 9104, command: interlock-tool-changes }
+  code:
+    enabled: true
+    port: 9105
+    command: interlock-tool-code
+    # gVisor or Kata when the cluster offers it (ADR 0020), e.g. gvisor
+    runtimeClassName: ""
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: "1", memory: 512Mi }
+
+# The two v1.0 example workloads' tool servers. Not seeded: register them with
+#   interlock-admin apply workloads/<name>/workload.yaml
+# using BIDS_URL=http://<release>-tool-bids:9201/mcp and REPO_URL=http://<release>-tool-repo:9202/mcp
+workloads:
+  enabled: false
+
+# In-cluster Postgres, evaluation only (no backups, one replica).
+postgres:
+  enabled: false
+  image: pgvector/pgvector:pg17
+  storage: 8Gi
+
+ingress:
+  enabled: false
+  className: ""
+  host: interlock.example.com
+  annotations: {}
+  tls: []        # - secretName: interlock-tls
+
+# NetworkPolicies that recreate the Compose networks. Needs a CNI that enforces them.
+networkPolicies:
+  enabled: true
+  # Where the gateway may connect outside the cluster (model provider, OIDC keys).
+  egressCidrs: ["0.0.0.0/0"]
+
+otel:
+  endpoint: ""                       # http://collector:4318
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }

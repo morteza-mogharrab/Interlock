@@ -45,6 +45,8 @@ from interlock_control_plane.schemas import (
     MemoryReview,
     PolicyIn,
     PolicyOut,
+    ProjectIn,
+    ProjectOut,
     RunCreate,
     RunFinish,
     RunOut,
@@ -55,11 +57,13 @@ from interlock_control_plane.schemas import (
     TokenExchangeIn,
     TokenExchangeOut,
     ToolOut,
+    ToolServerIn,
+    ToolServerOut,
     UserIn,
     UserOut,
     VerifyOut,
 )
-from interlock_core import audit, memory, notify
+from interlock_core import __version__, audit, memory, notify
 from interlock_core import temporal as durable
 from interlock_core.config import Settings, get_settings
 from interlock_core.db import make_engine, make_session_factory
@@ -72,6 +76,7 @@ from interlock_core.models import (
     AppUser,
     AuditEvent,
     MemoryItem,
+    Project,
     Run,
     RunStatus,
     Tool,
@@ -159,7 +164,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     factory = session_factory or make_session_factory(make_engine(settings.database_url))
-    app = FastAPI(title="Interlock control plane", version="0.9.0")
+    app = FastAPI(title="Interlock control plane", version=__version__)
     app.state.sessions = factory
     app.state.settings = settings
     app.state.oidc = OidcVerifier(settings)
@@ -207,7 +212,7 @@ def create_app(
     def well_known_jwks(s: DB) -> dict[str, Any]:
         """Public keys for run tokens. The gateway verifies against this document."""
         service.get_or_create_signing_key(s)
-        return jwks(s)
+        return jwks(s, settings)
 
     @app.get("/v1/me", response_model=UserOut)
     def me(principal: CurrentPrincipal) -> UserOut:
@@ -896,6 +901,64 @@ def create_app(
 
     # --- Tools ------------------------------------------------------------------------
 
+    # --- Projects and tool servers: the v1.0 workload API -----------------------------
+
+    @app.get("/v1/projects", response_model=list[ProjectOut])
+    def list_projects(s: DB, principal: CurrentPrincipal) -> list[ProjectOut]:
+        visible = service.list_projects(s, principal.tenant)
+        if "admin" not in principal.roles:
+            visible = [p for p in visible if p.code in principal.projects]
+        return [_project_out(p, principal.tenant.slug) for p in visible]
+
+    @app.post("/v1/projects", response_model=ProjectOut)
+    def put_project(body: ProjectIn, s: DB, principal: Admin) -> ProjectOut:
+        project = service.get_or_create_project(s, principal.tenant, body.code, body.name)
+        project.name = body.name
+        project.classification = body.classification
+        service.audit_human(
+            s,
+            tenant=principal.tenant.slug,
+            actor=principal.email,
+            action="project/upsert",
+            resource=f"project:{body.code}",
+            detail={"classification": body.classification},
+        )
+        return _project_out(project, principal.tenant.slug)
+
+    @app.put("/v1/tool-servers/{name}", response_model=ToolServerOut)
+    def put_tool_server(name: str, body: ToolServerIn, s: DB, principal: Admin) -> ToolServerOut:
+        try:
+            server, reset = service.register_tool_server(
+                s,
+                name,
+                body.url,
+                {t: spec.model_dump() for t, spec in body.tools.items()},
+                enabled=body.enabled,
+                reserved=service.RESERVED_SERVERS,
+            )
+        except errors as exc:
+            raise _err(exc) from exc
+        service.audit_human(
+            s,
+            tenant=principal.tenant.slug,
+            actor=principal.email,
+            action="tool-server/register",
+            resource=f"tool-server:{name}",
+            detail={
+                "url": body.url,
+                "tools": sorted(body.tools),
+                "manifests_reset": reset,
+            },
+        )
+        tools = s.execute(select(Tool).where(Tool.server_id == server.id).order_by(Tool.name))
+        return ToolServerOut(
+            name=server.name,
+            url=server.url,
+            enabled=server.enabled,
+            tools=[_tool_out(t, server) for t in tools.scalars()],
+            manifests_reset=reset,
+        )
+
     @app.get("/v1/tools", response_model=list[ToolOut])
     def list_tools(s: DB, principal: CurrentPrincipal) -> list[ToolOut]:
         rows = s.execute(
@@ -1058,6 +1121,10 @@ def _policy_out(p: Any) -> PolicyOut:
         author=p.author,
         active=p.active,
     )
+
+
+def _project_out(p: Project, tenant: str) -> ProjectOut:
+    return ProjectOut(code=p.code, name=p.name, classification=p.classification, tenant=tenant)
 
 
 def _tool_out(t: Tool, srv: ToolServer) -> ToolOut:

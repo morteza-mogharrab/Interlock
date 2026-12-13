@@ -18,10 +18,10 @@ COPY packages/interlock-agents/pyproject.toml packages/interlock-agents/
 RUN for p in core gateway control-plane sdk tools agents; do \
       mkdir -p packages/interlock-$p/src/interlock_$(echo $p | tr - _) && \
       touch packages/interlock-$p/src/interlock_$(echo $p | tr - _)/__init__.py; done && \
-    uv sync --frozen --no-dev --no-install-workspace
+    uv sync --frozen --no-dev --no-default-groups --no-install-workspace
 
 COPY packages ./packages
-RUN uv sync --frozen --no-dev
+RUN uv sync --frozen --no-dev --no-default-groups
 COPY policies ./policies
 COPY data ./data
 COPY migrations ./migrations
@@ -29,6 +29,18 @@ COPY alembic.ini ./
 
 RUN useradd --system --uid 10001 --home /app interlock && mkdir -p /app/.outbox /app/.anchors /app/.notifications && \
     chown interlock /app/.outbox /app/.anchors /app/.notifications
-USER interlock
-EXPOSE 8000 8080 9101 9102 9103
+
+# Example outside workloads (docs/workloads.md): their own tool servers and agents on top
+# of the runtime packages. Build with --target workloads; the runtime image never has them.
+FROM base AS workloads
+USER root
+COPY workloads ./workloads
+RUN uv sync --frozen --no-dev --no-default-groups --group workloads
+USER 10001
+CMD ["bids-server"]
+
+# The runtime image (default target).
+FROM base AS runtime
+USER 10001
+EXPOSE 8000 8080 9101 9102 9103 9104 9105
 CMD ["interlock-gateway"]

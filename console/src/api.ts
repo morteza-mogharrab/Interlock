@@ -1,5 +1,7 @@
 // Typed client for the control plane API.
-const base = import.meta.env.VITE_CP_URL ?? "http://localhost:8000";
+import { config } from "./config";
+
+const base = config.cpUrl;
 
 export class ApiError extends Error {
   constructor(

@@ -10,7 +10,7 @@ and it can share the blind spots it is grading), and a red-team list that drifts
 from the tests it claims to have.
 
 ## Decision
-- **Red-team catalogue** (`evals/redteam/cases.yaml`): 62 cases, 5 to 8 per risk, each
+- **Red-team catalogue** (`evals/redteam/cases.yaml`): 62 cases at the time (67 in v1.0), 5 to 8 per risk, each
   naming the single pytest that performs the attack and asserts the outcome.
   `tests/test_catalogue.py` fails if a risk has fewer than five cases, an id repeats, a
   case is still "planned", or a pointer names a test that does not exist (checked by

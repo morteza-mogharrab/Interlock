@@ -1,0 +1,26 @@
+[project]
+name = "interlock-workload-factory"
+version = "1.0.0"
+description = "Coding factory: governed coding agents on Interlock (synthetic repository)"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+# Only the public SDK and MCP: nothing from the runtime's own packages.
+dependencies = [
+    "interlock-sdk",
+    "mcp>=2.3,<3",
+    "uvicorn>=0.32",
+]
+
+[project.scripts]
+repo-server = "interlock_workload_factory.server:main"
+coder = "interlock_workload_factory.agent:main"
+
+[tool.uv.sources]
+interlock-sdk = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/interlock_workload_factory"]

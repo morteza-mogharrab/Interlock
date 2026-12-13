@@ -1,4 +1,4 @@
-# Architecture (Phase 4 view)
+# Architecture (v1.0 view)
 
 ```
                 ┌──────────────────── control plane :8000 ─────────────────────┐
@@ -83,6 +83,39 @@ steps:
   notifications (core/notify.py): approval/requested · approval/remind · approval/escalate
      · run/auto-stop · agent/anomaly ──▶ outbox (notifications.jsonl) or webhook
      ──▶ GET /v1/notifications ──▶ console Notifications page
+```
+
+v1.0 adds outside workloads and production deployments, still without new gateway steps.
+A workload is data: rows written through the public API, and a tool server on the tools
+network.
+
+```
+  team ── interlock-admin apply workload.yaml ──▶ control plane API (admin token, audited)
+           projects · people (merged) · PUT /v1/tool-servers/{name} (context maps validated)
+           · policies (whole set validated) · agents + versions
+  workload tool server (bids, repo) ── on the tools network, like documents or sql
+  workload agent ── interlock-sdk only: ControlPlane.start_run → InterlockClient → gateway
+```
+
+The production backends sit behind settings (ADR 0022):
+
+- Signing is `db` or `kms`.
+- Anchors are `dir` or `s3` with Object Lock.
+- The rate limiter is `memory` or `db`.
+- Temporal is the dev server or Temporal Cloud.
+
+Both deployments keep the Compose networks.
+
+```
+  AWS (deploy/terraform/aws)                       Kubernetes (deploy/helm/interlock)
+  public    ALB, NAT                               edge policy: console, control plane, gateway
+  app       control plane, gateway, console,       control plane egress: db, Temporal, 443
+            Temporal          (sg app)             gateway egress: db, JWKS, tools, 443
+            worker            (sg agents) ──────── worker egress: control plane, gateway, 7233
+  isolated  tool servers, code (sg tools)          tools: ingress from gateway only, no egress
+            RDS               (sg db)              postgres: ingress from net-data pods only
+            VPC endpoints: ECR, logs, Secrets Manager, S3
+  KMS key (run tokens, anchors) · S3 Object Lock (anchors) · Secrets Manager (keys)
 ```
 
 ## Walk-through: a status assessment (Phase 3)

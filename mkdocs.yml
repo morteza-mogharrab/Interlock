@@ -1,0 +1,58 @@
+site_name: Interlock
+site_description: A self-hosted, governed runtime for enterprise AI agents.
+docs_dir: docs
+site_dir: site
+strict: true
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.highlight
+  palette:
+    - scheme: default
+      toggle: { icon: material/brightness-7, name: Dark mode }
+    - scheme: slate
+      toggle: { icon: material/brightness-4, name: Light mode }
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight
+validation:
+  nav:
+    omitted_files: info
+  links:
+    not_found: warn
+    anchors: warn
+nav:
+  - Home: index.md
+  - Quick start: quickstart.md
+  - Concepts: concepts.md
+  - Guides:
+      - Policy cookbook: policy-cookbook.md
+      - Writing an agent: writing-an-agent.md
+      - Bringing a workload: workloads.md
+  - Operating:
+      - In production: operating/production.md
+      - AWS (Terraform): operating/aws.md
+      - Kubernetes (Helm): operating/kubernetes.md
+  - Security:
+      - Threat model: threat-model.md
+      - Architecture: architecture.md
+      - Data model: data-model.md
+      - Decisions (ADRs): adr/index.md
+  - Project:
+      - Roadmap: roadmap.md
+      - Phase 5 report (v1.0): phase-5-report.md
+      - Phase 4 report: phase-4-report.md
+      - Phase 3 report: phase-3-report.md
+      - Phase 2 report: phase-2-report.md
+      - Phase 1 report: phase-1-report.md
+      - Phase 0 report: phase-0-report.md
+      - Demo script: demo-script.md

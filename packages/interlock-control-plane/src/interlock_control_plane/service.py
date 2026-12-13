@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from datetime import UTC, datetime
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from interlock_core import audit, notify
 from interlock_core.config import Settings
-from interlock_core.keys import JwksVerifierKeys, active_key, jwks
+from interlock_core.keys import JwksVerifierKeys, active_key, jwks, signer
 from interlock_core.models import (
     Agent,
     AgentStatus,
@@ -30,7 +31,12 @@ from interlock_core.models import (
     Tool,
     ToolServer,
 )
-from interlock_core.policy import PolicyEngine, PolicyLoadError, read_policy_dir
+from interlock_core.policy import (
+    PolicyEngine,
+    PolicyLoadError,
+    read_policy_dir,
+    validate_context_map,
+)
 from interlock_core.tokens import RunClaims, TokenError, issue_run_token, verify_run_token
 
 MAX_DELEGATION_DEPTH = 2
@@ -248,7 +254,7 @@ def start_run(
     s.flush()
     token = issue_run_token(
         settings,
-        active_key(s),
+        signer(s, settings),
         agent_id=str(agent.id),
         agent_slug=agent.slug,
         agent_version=av.version,
@@ -299,7 +305,7 @@ def issue_token_for_run(s: Session, settings: Settings, run: Run) -> tuple[str, 
     ttl = settings.token_ttl_seconds
     token = issue_run_token(
         settings,
-        active_key(s),
+        signer(s, settings),
         agent_id=str(agent.id),
         agent_slug=agent.slug,
         agent_version=av.version,
@@ -342,7 +348,7 @@ def active_runs_of(s: Session, agent: Agent) -> list[Run]:
 
 
 def verify_local_token(s: Session, settings: Settings, token: str) -> RunClaims:
-    keys = JwksVerifierKeys(static=jwks(s))
+    keys = JwksVerifierKeys(static=jwks(s, settings))
     try:
         return verify_run_token(settings, keys, token)
     except TokenError as exc:
@@ -498,6 +504,74 @@ def seed_tools(s: Session, servers: dict[str, str], catalogue_path: Path) -> Non
         tool.risk = meta.get("risk", "read")
         tool.context_map = meta.get("context", {})
     s.flush()
+
+
+# Servers that live inside the gateway and cannot be re-pointed through the API.
+RESERVED_SERVERS = frozenset({"memory"})
+
+
+def register_tool_server(
+    s: Session,
+    name: str,
+    url: str,
+    tools: dict[str, dict[str, Any]],
+    enabled: bool = True,
+    reserved: frozenset[str] = frozenset(),
+) -> tuple[ToolServer, bool]:
+    """Create or update a tool server and the tools it may expose (v1.0 workload API).
+
+    Moving a server to a new URL clears every approved manifest on it: a different
+    endpoint is a different supply chain and must be re-approved (ADR 0013). A tool left
+    out of ``tools`` is disabled, not deleted, so its audit history keeps its meaning.
+    Returns the server and whether manifests were reset."""
+    if name in reserved or not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", name):
+        raise Invalid(f"tool server name {name!r} is reserved or invalid")
+    if not tools:
+        raise Invalid("a tool server needs at least one tool")
+    problems = []
+    for tool_name, spec in tools.items():
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,127}", tool_name):
+            problems.append(f"{tool_name!r}: invalid tool name")
+        problems += [f"{tool_name}: {p}" for p in validate_context_map(spec.get("context", {}))]
+    if problems:
+        raise Invalid("; ".join(problems))
+    server = s.execute(select(ToolServer).where(ToolServer.name == name)).scalar_one_or_none()
+    reset = False
+    if server is None:
+        server = ToolServer(id=uuid.uuid4(), name=name, url=url, enabled=enabled)
+        s.add(server)
+        s.flush()
+    elif server.url != url:
+        reset = True
+    server.url = url
+    server.enabled = enabled
+    existing = {
+        t.name: t for t in s.execute(select(Tool).where(Tool.server_id == server.id)).scalars()
+    }
+    for tool_name, spec in tools.items():
+        tool = existing.get(tool_name)
+        if tool is None:
+            tool = Tool(id=uuid.uuid4(), server_id=server.id, name=tool_name)
+            s.add(tool)
+        tool.enabled = True
+        tool.risk = spec.get("risk", "read")
+        tool.context_map = dict(spec.get("context", {}))
+        if reset:
+            tool.approved_sha256 = None
+            tool.observed_sha256 = None
+    for tool_name, tool in existing.items():
+        if tool_name not in tools:
+            tool.enabled = False
+    s.flush()
+    return server, reset
+
+
+def list_projects(s: Session, tenant: Tenant) -> list[Project]:
+    return list(
+        s.execute(
+            select(Project).where(Project.tenant_id == tenant.id).order_by(Project.code)
+        ).scalars()
+    )
 
 
 def get_tool(s: Session, full_name: str) -> Tool:

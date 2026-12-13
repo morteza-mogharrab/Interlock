@@ -19,7 +19,7 @@ from interlock_core.db import session_scope
 from interlock_core.policy import Decision
 from interlock_core.telemetry import current_trace_id
 from interlock_core.tokens import KeyResolver, TokenError, verify_run_token
-from interlock_gateway.limits import SlidingWindowLimiter
+from interlock_gateway.limits import Limiter, SlidingWindowLimiter
 from interlock_gateway.providers import ModelProvider
 from interlock_gateway.registry import (
     CallerContext,
@@ -46,7 +46,7 @@ class GatewayState:
     policies: PolicyStore
     provider: ModelProvider
     manifests: dict[str, ManifestEntry] = field(default_factory=dict)
-    limiter: SlidingWindowLimiter = field(default_factory=SlidingWindowLimiter)
+    limiter: Limiter = field(default_factory=SlidingWindowLimiter)
     # token sha256 -> (cached until, caller). Bounds kill-switch latency (ADR 0005).
     callers: dict[str, tuple[float, CallerContext]] = field(default_factory=dict)
     callers_lock: threading.Lock = field(default_factory=threading.Lock)

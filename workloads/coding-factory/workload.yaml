@@ -1,0 +1,58 @@
+# Coding factory on Interlock. Apply with:
+#   uv run interlock-admin apply workloads/coding-factory/workload.yaml \
+#     --control-plane http://localhost:8000 --token dev-admin
+name: coding-factory
+
+projects:
+  - code: FACTORY
+    name: AI software engineering factory (synthetic repository)
+
+people:
+  - email: pm.aurora@aurora-energy.example
+    projects: [FACTORY]
+    disciplines: [software]
+  - email: code.reviewer@aurora-energy.example
+    display_name: Code Reviewer (synthetic)
+    roles: [approver, code_reviewer, viewer]
+    projects: [FACTORY]
+    disciplines: [software]
+
+tool_servers:
+  repo:
+    url: ${REPO_URL:-http://repo:9202/mcp}
+    tools:
+      list_files:
+        risk: read
+        context:
+          target_project: {from_arg: project, transform: upper}
+      read_file:
+        risk: read
+        context:
+          target_project: {from_arg: project, transform: upper}
+          item: {from_arg: path, transform: path}
+      propose_change:
+        risk: write
+        context:
+          target_project: {from_arg: project, transform: upper}
+          item: {from_arg: path, transform: path}
+      merge_change:
+        risk: write
+        context:
+          target_project: {from_arg: project, transform: upper}
+          item: {from_arg: path, transform: path}
+
+policies:
+  - {name: guard/41-factory, kind: guard, file: policies/guard.cedar}
+  - {name: approval/41-factory, kind: approval, file: policies/approval.cedar}
+
+agents:
+  - slug: coder
+    display_name: Coding agent
+    description: Fixes failing tests, proves the fix in the sandbox, merges after review.
+    owner: code.reviewer@aurora-energy.example
+    sponsor: admin@aurora-energy.example
+    version:
+      # code/run_python is Interlock's own sandboxed tool, used unchanged.
+      allowed_tools: [repo/list_files, repo/read_file, repo/propose_change, repo/merge_change, code/run_python]
+      allowed_projects: [FACTORY]
+      models: []

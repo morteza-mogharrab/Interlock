@@ -15,3 +15,13 @@ console/dist/
 *.tsbuildinfo
 redteam-report.md
 eval-report.json
+.notifications/
+# Terraform: providers, state (holds generated secrets) and your own variables
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+deploy/terraform/aws/terraform.tfvars
+# Helm and the docs site
+deploy/helm/interlock/charts/
+site/

@@ -80,7 +80,8 @@ class AppUser(TimestampMixin, Base):
 
 
 class SigningKey(TimestampMixin, Base):
-    """RS256 keys for run tokens. Phase 5 moves private keys to AWS KMS / Secrets Manager."""
+    """RS256 keys for run tokens when INTERLOCK_SIGNING_BACKEND=db. With the kms backend
+    the private keys live in AWS KMS and this table stays empty (ADR 0022)."""
 
     __tablename__ = "signing_key"
     kid: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -313,3 +314,15 @@ class AuditEvent(Base):
     trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     prev_hash: Mapped[str] = mapped_column(String(64))
     hash: Mapped[str] = mapped_column(String(64), unique=True)
+
+
+class RateLimitWindow(Base):
+    """Shared rate-limit counters, one row per key and minute (ADR 0022).
+
+    Used when INTERLOCK_RATE_LIMIT_BACKEND=db so every gateway replica counts against the
+    same limit. Rows older than two minutes are pruned by the gateway."""
+
+    __tablename__ = "rate_limit_window"
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    window_start: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, default=0)

@@ -1,0 +1,33 @@
+{{- $fullname := include "interlock.fullname" . }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $fullname }}-test-health
+  labels: {{- include "interlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker   # allowed to reach the control plane and gateway
+    interlock/net-agents: "true"
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  serviceAccountName: {{ $fullname }}-restricted
+  automountServiceAccountToken: false
+  {{- include "interlock.podSecurity" . | nindent 2 }}
+  containers:
+    - name: health
+      image: {{ include "interlock.image" . }}
+      command:
+        - python
+        - -c
+        - |
+          import json, urllib.request
+          for url in ("http://{{ $fullname }}-control-plane:8000/healthz",
+                      "http://{{ $fullname }}-gateway:8080/readyz",
+                      "http://{{ $fullname }}-control-plane:8000/.well-known/jwks.json"):
+              with urllib.request.urlopen(url, timeout=10) as r:
+                  print(url, r.status)
+          keys = json.load(urllib.request.urlopen("http://{{ $fullname }}-control-plane:8000/.well-known/jwks.json"))["keys"]
+          assert keys, "no signing keys published"
+          print("PASS")
+      securityContext: {{- toYaml .Values.securityContext | nindent 8 }}

@@ -7,7 +7,7 @@
 | **2 Durable tasks and approval** | Mar 8 to May 2, 2027 | Worker killed mid-run completes without duplicate side effects; approval survives restart; kill switch < 5 s (v0.3). **Done**, see [Phase 2 report](phase-2-report.md) |
 | **3 Memory, context, multi-agent** | May 3 to Jun 27, 2027 | Project Aurora status assessment end to end; public alpha and demo video. **Done** (demo video storyboarded, recording is yours), see [Phase 3 report](phase-3-report.md) |
 | **4 Hardening and evaluation** | Jun 28 to Aug 22, 2027 | Red-team suite (ASI01 to ASI10) blocked or escalated; evals in CI (v0.9). **Done**, see [Phase 4 report](phase-4-report.md) |
-| 5 Launch and first workloads | Aug 23 to Oct 3, 2027 | Deployed to AWS from docs in under an hour; two unrelated workloads run unchanged (v1.0) |
+| **5 Launch and first workloads** | Aug 23 to Oct 3, 2027 | Deployed to AWS from docs in under an hour; two unrelated workloads run unchanged (v1.0). **Done**, see [Phase 5 report](phase-5-report.md). The AWS deployment is written, tested against mocked AWS and documented; a timed run in a real account is the one step left |
 
 ## Phase 1 (done)
 - [x] RS256 run tokens, JWKS, key rotation; RFC 8693-style token exchange for sub-agents (ADR 0005)
@@ -49,13 +49,25 @@ Deviations from the original plan, with reasons, are in the [Phase 1 report](pha
 - [x] Notifications for new approvals, reminders, escalations and auto-stops (outbox or Slack-compatible webhook); console Notifications page
 - Deferred, with reasons: pgvector and a learned embedding for memory recall. Confirmed memory per project is still small, the local feature-hashing ranking passes the evals, and a learned embedding would need an embedding provider behind the model gateway first. It stays behind `memory.recall`, so the swap does not touch callers.
 
-## Phase 5 backlog (next)
-- [ ] Deploy to AWS from the docs in under an hour (ECS or EKS, RDS, Temporal Cloud or a cluster with mTLS)
-- [ ] Signing keys in AWS KMS; Temporal payload key and service keys in a secrets manager, rotated
-- [ ] Audit anchors in S3 Object Lock
-- [ ] Shared rate limiter for several gateway replicas
+## Phase 5 (done, v1.0)
+- [x] Two unrelated workloads run unchanged: Bid Intelligence and a coding-agent factory, each with its own tool server, policies, people and agent, applied through the API (`make workloads && make demo5`, ADR 0023)
+- [x] Generic Cedar context slots (`amount`, `currency`, `item`, `category`, `labels`) and transforms (`upper`, `lower`, `int`, `path`, `set`) as the v1.0 workload contract
+- [x] `interlock-admin apply workload.yaml`; `POST/GET /v1/projects`; `PUT /v1/tool-servers/{name}`; SDK `ControlPlane`
+- [x] Signing keys in AWS KMS; service and payload keys from Secrets Manager or a Kubernetes Secret (ADR 0022)
+- [x] Audit anchors in S3 Object Lock, compliance mode
+- [x] Shared rate limiter for several gateway replicas (migration 0005)
+- [x] Temporal Cloud (API key, TLS)
+- [x] AWS Terraform module (ECS Fargate, RDS, KMS, S3, Secrets Manager, ALB) with `terraform test` against mocked providers; Helm chart with NetworkPolicies, checked with kubeconform
+- [x] Documentation site: quick start, concepts, policy cookbook, writing an agent, workloads, operating in production on AWS and Kubernetes
+- [x] Release workflow: multi-arch images to GHCR and a GitHub release on a `v*` tag
+- [ ] A timed deployment from the docs in a real AWS account by someone who did not write them. The guide, the module and its tests are ready; this needs an account and a person
+
+## Post-1.0 backlog
 - [ ] Anomaly signals beyond denials: spend spikes, unusual tool sequences, per-agent thresholds
 - [ ] Notifications by email with retries
 - [ ] pgvector plus a learned embedding for memory recall, through the model gateway
-- [ ] External penetration test against the deployed stack
-- [ ] Two unrelated workloads running unchanged (v1.0 gate)
+- [ ] External penetration test against a deployed stack
+- [ ] Amazon Cognito as a built-in identity provider option in the Terraform module
+- [ ] Rotation of the Temporal payload key (a decoder that reads history written under the previous key)
+- [ ] Docs site on Zensical (Material for MkDocs reaches end of life in May 2027; the same `mkdocs.yml` already builds with it)
+- [ ] A2A between runtimes, when there is a second runtime to talk to (ADR 0017)

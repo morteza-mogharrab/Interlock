@@ -1,4 +1,4 @@
-# Data model (migrations 0001 to 0004)
+# Data model (migrations 0001 to 0005)
 
 ```
 tenant ─┬─ project
@@ -32,8 +32,9 @@ audit_event                (append-only, hash-chained; no foreign keys on purpos
 | `tool_call_record` | Exactly-once tool effects | One row per (run, idempotency key); a retry gets the recorded response (ADR 0015) |
 | `policy` | Versioned policy history | The gateway's source of truth from Phase 1, hot-reloaded |
 | `tool_server`, `tool` | Tool registry | Manifest pinning (ADR 0013) |
-| `signing_key` | Run-token keys | Rotated with `interlock-admin rotate-key`; old keys stay published |
+| `signing_key` | Run-token keys | Rotated with `interlock-admin rotate-key`; old keys stay published. Empty in production when KMS signs (`INTERLOCK_SIGNING_BACKEND=kms`, ADR 0022) |
 | `memory_item` | Scoped memory | Every agent proposal starts `quarantined`; recall returns only `active`; `author`, `reviewed_by`, `reviewed_at`, `flags`, `embedding` (256-d feature hash, JSON) and `content_sha256` for de-duplication added in migration 0004 (ADR 0011) |
+| `rate_limit_window` | Shared rate limits (v1.0) | One row per (limit key, minute window) with a count; gateway replicas upsert it atomically, so N gateways enforce one limit (`INTERLOCK_RATE_LIMIT_BACKEND=db`, migration 0005, ADR 0022). Old windows are pruned as it goes |
 | `audit_event` | Tamper-evident record | Text columns, not foreign keys, so audit survives deletes elsewhere (ADR 0007) |
 
 Phase 4 adds no tables or columns. Anomaly stops are recorded in `audit_event`
@@ -45,3 +46,8 @@ Models are in `packages/interlock-core/src/interlock_core/models.py`. They run o
 PostgreSQL in production and SQLite in fast tests; PostgreSQL-only features (advisory
 locks, the append-only trigger, pgvector later) are guarded by dialect checks. A test
 asserts that autogenerate finds no difference between the models and the migrations.
+
+v1.0 (Phase 5) adds `rate_limit_window` (migration 0005) and nothing else. Workloads
+reuse the existing tables. Their projects, people, tool servers, policies and agents are
+ordinary rows, written through the API by `interlock-admin apply` (ADR 0023). Migrations
+and the seed take a Postgres advisory lock, so replicas that start together take turns.

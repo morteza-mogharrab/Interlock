@@ -1,0 +1,61 @@
+{{- if .Values.postgres.enabled }}
+{{- $fullname := include "interlock.fullname" . }}
+# In-cluster Postgres for evaluation: one replica, no backups. Production: RDS, Cloud SQL,
+# Azure Database or your own HA cluster (database.url).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-postgres
+  labels: {{- include "interlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  serviceName: {{ $fullname }}-postgres
+  replicas: 1
+  selector:
+    matchLabels: {{- include "interlock.selector" (list . "postgres") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "interlock.selector" (list . "postgres") | nindent 8 }}
+        interlock/postgres-server: "true"
+    spec:
+      serviceAccountName: {{ $fullname }}-restricted
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image }}
+          env:
+            - { name: POSTGRES_USER, value: interlock }
+            - { name: POSTGRES_DB, value: interlock }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            {{- include "interlock.secretEnv" (list . "POSTGRES_PASSWORD" "database-password") | nindent 12 }}
+          ports: [{ name: pg, containerPort: 5432 }]
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "interlock", "-d", "interlock"] }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: run, mountPath: /var/run/postgresql }
+      volumes:
+        - { name: run, emptyDir: {} }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: {{ .Values.postgres.storage }} } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-postgres
+  labels: {{- include "interlock.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "interlock.selector" (list . "postgres") | nindent 4 }}
+  ports: [{ name: pg, port: 5432, targetPort: pg }]
+{{- end }}

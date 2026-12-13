@@ -1,0 +1,65 @@
+{{- $fullname := include "interlock.fullname" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-control-plane
+  labels: {{- include "interlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+spec:
+  replicas: {{ .Values.controlPlane.replicas }}
+  selector:
+    matchLabels: {{- include "interlock.selector" (list . "control-plane") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "interlock.selector" (list . "control-plane") | nindent 8 }}
+        interlock/net-data: "true"
+        interlock/net-temporal: "true"
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "interlock.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- include "interlock.podSecurity" . | nindent 6 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        # Every replica migrates and seeds; a Postgres advisory lock makes them take turns.
+        - name: migrate
+          image: {{ include "interlock.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["sh", "-c", "alembic upgrade head && python -m interlock_control_plane.seed"]
+          env: {{- include "interlock.serviceEnv" . | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts: {{- include "interlock.scratchMounts" . | nindent 12 }}
+      containers:
+        - name: control-plane
+          image: {{ include "interlock.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["interlock-control-plane"]
+          env:
+            {{- include "interlock.serviceEnv" . | nindent 12 }}
+            {{- include "interlock.temporalEnv" . | nindent 12 }}
+            - { name: INTERLOCK_HOST, value: "0.0.0.0" }
+            - { name: INTERLOCK_PORT, value: "8000" }
+          ports: [{ name: http, containerPort: 8000 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            failureThreshold: 6
+          resources: {{- toYaml .Values.controlPlane.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts: {{- include "interlock.scratchMounts" . | nindent 12 }}
+      volumes: {{- include "interlock.scratchVolumes" . | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-control-plane
+  labels: {{- include "interlock.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "interlock.selector" (list . "control-plane") | nindent 4 }}
+  ports: [{ name: http, port: 8000, targetPort: http }]

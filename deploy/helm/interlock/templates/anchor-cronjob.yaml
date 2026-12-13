@@ -1,0 +1,37 @@
+{{- $fullname := include "interlock.fullname" . }}
+# Signs an anchor of the audit hash chain (ADR 0007): to S3 Object Lock with
+# anchors.backend=s3, otherwise into the pod's scratch directory (evaluation only).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $fullname }}-anchor
+  labels: {{- include "interlock.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.anchors.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: {{- include "interlock.selector" (list . "anchor") | nindent 12 }}
+            interlock/net-data: "true"
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "interlock.serviceAccountName" . }}
+          automountServiceAccountToken: false
+          {{- include "interlock.podSecurity" . | nindent 10 }}
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: anchor
+              image: {{ include "interlock.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["interlock-admin", "anchor"]
+              env: {{- include "interlock.serviceEnv" . | nindent 16 }}
+              securityContext: {{- toYaml .Values.securityContext | nindent 16 }}
+              volumeMounts: {{- include "interlock.scratchMounts" . | nindent 16 }}
+          volumes: {{- include "interlock.scratchVolumes" . | nindent 12 }}

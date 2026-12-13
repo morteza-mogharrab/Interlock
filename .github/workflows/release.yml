@@ -1,0 +1,89 @@
+name: release
+
+# Push a tag such as v1.0.0. The workflow checks that the tag matches the version in the
+# code, builds the three images for linux/amd64 and linux/arm64, pushes them to GHCR,
+# packages the Helm chart and creates a GitHub release with the CHANGELOG section.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # create the release
+  packages: write   # push to ghcr.io
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The tag matches the version everywhere
+        id: version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          code="$(python3 -c 'import tomllib;print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')"
+          chart="$(awk '/^version:/ {print $2}' deploy/helm/interlock/Chart.yaml)"
+          echo "tag=$tag code=$code chart=$chart"
+          test "$tag" = "$code" && test "$tag" = "$chart"
+          grep -q "^## \[$tag\]" CHANGELOG.md
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+          echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Runtime image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: |
+            ghcr.io/${{ steps.version.outputs.owner }}/interlock:${{ steps.version.outputs.version }}
+            ghcr.io/${{ steps.version.outputs.owner }}/interlock:latest
+      - name: Workloads image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: workloads
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: ghcr.io/${{ steps.version.outputs.owner }}/interlock-workloads:${{ steps.version.outputs.version }}
+      - name: Console image
+        uses: docker/build-push-action@v6
+        with:
+          context: console
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: ghcr.io/${{ steps.version.outputs.owner }}/interlock-console:${{ steps.version.outputs.version }}
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.3
+      - name: Package the Helm chart
+        run: helm package deploy/helm/interlock --destination dist
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" {on=1; next}
+            on && /^## \[/ {exit}
+            on {print}
+          ' CHANGELOG.md > dist/notes.md
+          gh release create "$GITHUB_REF_NAME" dist/interlock-"$VERSION".tgz \
+            --title "Interlock $VERSION" --notes-file dist/notes.md --verify-tag

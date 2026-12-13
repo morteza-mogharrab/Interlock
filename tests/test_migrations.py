@@ -33,7 +33,7 @@ def migrated(db_url, monkeypatch):
 def test_upgrade_downgrade_round_trip(migrated) -> None:
     engine, cfg = migrated
     with engine.connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0004"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0005"
     command.downgrade(cfg, "0001")
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "head")
@@ -70,3 +70,40 @@ def test_audit_table_is_append_only_on_postgres(migrated) -> None:
     for stmt in ("UPDATE audit_event SET decision='deny'", "DELETE FROM audit_event"):
         with pytest.raises(DBAPIError, match="append-only"), engine.begin() as conn:
             conn.execute(text(stmt))
+
+
+def test_replicas_starting_together_migrate_and_seed_once(db_url) -> None:
+    """Two control-plane replicas run `alembic upgrade head && seed` at the same moment
+    (ECS and Helm both start two). The schema lock makes them take turns. Real processes:
+    Alembic keeps its migration context in a process-wide global."""
+    import os
+    import subprocess
+    import sys
+
+    from interlock_core.db import make_engine
+
+    engine = make_engine(db_url)
+    if engine.dialect.name != "postgresql":
+        pytest.skip("advisory locks are PostgreSQL-only")
+    with engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
+    env = os.environ | {
+        "INTERLOCK_DATABASE_URL": db_url,
+        "INTERLOCK_POLICY_DIR": str(ROOT / "policies"),
+        "PATH": f"{os.path.dirname(sys.executable)}{os.pathsep}{os.environ['PATH']}",
+    }
+    step = "alembic upgrade head && python -m interlock_control_plane.seed"
+    replicas = [
+        subprocess.Popen(
+            ["sh", "-c", step], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        )
+        for _ in range(2)
+    ]
+    outputs = [p.communicate(timeout=180)[0].decode() for p in replicas]
+    for p, out in zip(replicas, outputs, strict=True):
+        assert p.returncode == 0, out
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0005"
+        emails = conn.execute(text("SELECT email FROM app_user")).scalars().all()
+    assert len(emails) == len(set(emails)) > 0
+    engine.dispose()

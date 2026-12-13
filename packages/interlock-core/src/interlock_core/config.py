@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 # USD per million tokens: (input, output, cache read). Source: Anthropic price list,
 # cached 2026-11-03. Override with INTERLOCK_MODEL_PRICES as JSON if prices change.
@@ -21,6 +23,9 @@ class Settings(BaseSettings):
 
     environment: str = "dev"
     database_url: str = "postgresql+psycopg://interlock:interlock@localhost:5432/interlock"
+    # Injected from a secrets manager (e.g. the RDS-managed secret on AWS); replaces the
+    # password in database_url so the URL itself never holds it.
+    database_password: str = ""
 
     # --- Run tokens (ADR 0005) -------------------------------------------------------
     # The control plane signs run tokens with RS256 keys kept in the `signing_key` table and
@@ -30,6 +35,12 @@ class Settings(BaseSettings):
     token_ttl_seconds: int = 900
     jwks_url: str = "http://localhost:8000/.well-known/jwks.json"
     jwks_cache_seconds: int = 300
+    # "db": keys in the signing_key table (dev, single host). "kms": AWS KMS asymmetric
+    # keys (RSA_2048, SIGN_VERIFY); the private key never leaves KMS (ADR 0022).
+    # kms_key_ids: the active key first, then retired keys whose tokens may still be live.
+    signing_backend: str = "db"
+    kms_key_ids: str = ""
+    aws_region: str = ""
 
     # --- Human sign-in on the control plane (ADR 0014) --------------------------------
     # OIDC (Keycloak or Entra ID). Leave oidc_jwks_url empty to disable.
@@ -38,6 +49,12 @@ class Settings(BaseSettings):
     oidc_jwks_url: str = ""
     # Development only: "key:email,key2:email2". Each key signs in as that registered user.
     dev_api_keys: str = ""
+    # Email of the first admin, created by the seed so they can sign in with OIDC and add
+    # everyone else through the API (production deployments, ADR 0022).
+    bootstrap_admin: str = ""
+    # Load the synthetic Aurora Energy demo (projects, people, agents). Off in production:
+    # the seed then creates only the tenant, the bootstrap admin, tools and policies.
+    seed_demo: bool = True
 
     # --- Policy and tools --------------------------------------------------------------
     policy_dir: str = "policies"  # schema always comes from here; policies seed the table
@@ -107,6 +124,9 @@ class Settings(BaseSettings):
     caller_cache_seconds: float = 2.0
     rate_limit_run_per_minute: int = 120
     rate_limit_agent_per_minute: int = 600
+    # "memory": per gateway process. "db": shared through Postgres, so several gateway
+    # replicas enforce one limit together (ADR 0022).
+    rate_limit_backend: str = "memory"
     # A tool call stuck "in progress" this long is re-sent with the same idempotency key.
     idempotency_stale_seconds: float = 30.0
 
@@ -115,8 +135,27 @@ class Settings(BaseSettings):
 
     # --- Audit anchoring (ADR 0007) ----------------------------------------------------
     anchor_dir: str = ".anchors"
+    # "dir": files in anchor_dir. "s3": objects in an S3 bucket with Object Lock in
+    # compliance mode, so nobody, root included, can delete or overwrite an anchor
+    # before anchor_retention_days (ADR 0022).
+    anchor_backend: str = "dir"
+    anchor_s3_bucket: str = ""
+    anchor_s3_prefix: str = "anchors/"
+    anchor_retention_days: int = 2557
+
+    # --- Temporal Cloud (ADR 0022) -----------------------------------------------------
+    # With an API key the connection uses TLS; leave empty for a self-hosted dev server.
+    temporal_api_key: str = ""
+    temporal_tls: bool = False
 
     otel_service_name: str = "interlock"
+
+    @model_validator(mode="after")
+    def _inject_database_password(self) -> Settings:
+        if self.database_password:
+            url = make_url(self.database_url).set(password=self.database_password)
+            self.database_url = url.render_as_string(hide_password=False)
+        return self
 
     def dev_api_key_map(self) -> dict[str, str]:
         out: dict[str, str] = {}

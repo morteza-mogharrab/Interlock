@@ -1,10 +1,11 @@
-// Sign-in: Keycloak (OIDC authorization code + PKCE) or, in dev, a dev API key.
+// Sign-in: OIDC (authorization code + PKCE; Keycloak in dev, your IdP in production) or a dev/trial key.
 // The access token lives in memory and sessionStorage only (never localStorage), and is
 // sent as a bearer token. The control plane allows this origin by CORS, without cookies.
 import { User, UserManager, WebStorageStateStore } from "oidc-client-ts";
+import { config } from "./config";
 
-const authority = import.meta.env.VITE_OIDC_AUTHORITY ?? "http://localhost:8081/realms/interlock";
-const clientId = import.meta.env.VITE_OIDC_CLIENT_ID ?? "interlock-console";
+const authority = config.oidcAuthority;
+const clientId = config.oidcClientId;
 
 export const oidc = new UserManager({
   authority,

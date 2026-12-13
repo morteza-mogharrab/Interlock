@@ -35,6 +35,10 @@ jobs:
           curl -sSL https://github.com/temporalio/cli/releases/download/v1.10.2/temporal_cli_1.10.2_linux_amd64.tar.gz \
             | tar -xz -C "$RUNNER_TEMP" temporal
           echo "TEMPORAL_CLI_PATH=$RUNNER_TEMP/temporal" >> "$GITHUB_ENV"
+      # helm on PATH turns on the chart checks in tests/test_deploy.py.
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.3
       - name: Lint
         run: uv run ruff check . && uv run ruff format --check .
       - name: Type check
@@ -74,6 +78,61 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run build
 
+  # The AWS module and the Helm chart, without a cloud account: terraform test plans (and
+  # once applies) against mocked providers; the chart is linted, rendered and validated
+  # against the Kubernetes schemas.
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+      - name: Terraform fmt, validate and test (mocked AWS)
+        working-directory: deploy/terraform/aws
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
+          terraform test
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.3
+      - name: kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | tar -xz -C "$RUNNER_TEMP" kubeconform
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Helm lint, render and validate
+        run: |
+          for values in trial production; do
+            helm lint --strict --kube-version 1.31.0 deploy/helm/interlock -f deploy/helm/interlock/ci/$values-values.yaml
+            helm template t deploy/helm/interlock --kube-version 1.31.0 -f deploy/helm/interlock/ci/$values-values.yaml \
+              | kubeconform -strict -summary -kubernetes-version 1.31.0 -
+          done
+      - name: Push script parses
+        run: bash -n scripts/push-images.sh
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Build the documentation site, strict (broken links and anchors fail)
+        env:
+          NO_MKDOCS_2_WARNING: "1"
+        run: |
+          uv sync --frozen --only-group docs
+          uv run --no-sync mkdocs build --strict
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docs-site
+          path: site
+          retention-days: 7
+
   compose:
     runs-on: ubuntu-latest
     steps:
@@ -82,15 +141,26 @@ jobs:
         run: |
           docker compose -f deploy/compose/docker-compose.yml config -q
           docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/docker-compose.gvisor.yml config -q
-      - name: Build image
-        run: docker build -t interlock:ci .
-      # Vulnerabilities only in the image: the secret scanner flags docstrings inside
+          docker compose -f deploy/compose/docker-compose.yml --profile workloads config -q
+      - name: Build images
+        run: |
+          docker build -t interlock:ci .
+          docker build -t interlock-workloads:ci --target workloads .
+      # Vulnerabilities only in the images: the secret scanner flags docstrings inside
       # third-party packages (e.g. the anthropic SDK) as GCP keys. Secrets are scanned in
       # our own source tree in the next step instead.
-      - name: Scan image for vulnerabilities
+      - name: Scan the runtime image for vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: interlock:ci
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Scan the workloads image for vulnerabilities
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: interlock-workloads:ci
           scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true
@@ -125,6 +195,12 @@ jobs:
           uv run python scripts/demo_phase4.py
       - name: Evals against the live stack
         run: uv run python scripts/run_evals.py --runs 2 --out eval-report.json
+      - name: v1.0 gate, two outside workloads applied through the API and run unchanged
+        run: |
+          docker compose -f deploy/compose/docker-compose.yml --profile workloads up -d --build bids repo
+          uv run interlock-admin apply workloads/bid-intelligence/workload.yaml --control-plane http://localhost:8000 --token dev-admin
+          uv run interlock-admin apply workloads/coding-factory/workload.yaml --control-plane http://localhost:8000 --token dev-admin
+          uv run python scripts/demo_phase5.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -133,4 +209,4 @@ jobs:
           if-no-files-found: ignore
       - name: Logs on failure
         if: failure()
-        run: docker compose -f deploy/compose/docker-compose.yml logs
+        run: docker compose -f deploy/compose/docker-compose.yml --profile workloads logs

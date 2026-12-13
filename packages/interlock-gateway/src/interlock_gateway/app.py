@@ -32,7 +32,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 
-from interlock_core import audit, content
+from interlock_core import __version__, audit, content
 from interlock_core.config import Settings, get_settings
 from interlock_core.db import make_engine, make_session_factory, session_scope
 from interlock_core.keys import JwksVerifierKeys
@@ -66,6 +66,7 @@ from interlock_gateway.common import (
     rate_limited,
     record_audit,
 )
+from interlock_gateway.limits import DbLimiter, SlidingWindowLimiter
 from interlock_gateway.providers import ModelProvider, make_provider
 from interlock_gateway.registry import (
     CallerContext,
@@ -128,6 +129,9 @@ def create_app(
             catalog=CatalogCache(factory, settings.registry_refresh_seconds),
             policies=PolicyStore(factory, settings.policy_dir, settings.policy_reload_seconds),
             provider=model_provider,
+            limiter=DbLimiter(factory)
+            if settings.rate_limit_backend == "db"
+            else SlidingWindowLimiter(),
         )
         log.info(
             "gateway ready; tool servers: %s; model provider: %s",
@@ -141,7 +145,7 @@ def create_app(
             if own_client:
                 await client.aclose()
 
-    app = FastAPI(title="Interlock gateway", version="0.9.0", lifespan=lifespan)
+    app = FastAPI(title="Interlock gateway", version=__version__, lifespan=lifespan)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

@@ -1,0 +1,49 @@
+# Production shape (EKS example): external Postgres and Temporal Cloud, OIDC, KMS signing,
+# S3 anchors, secrets from your own secret store. CI renders and lints the chart with this.
+image:
+  repository: 111122223333.dkr.ecr.ca-central-1.amazonaws.com/interlock/interlock
+  consoleRepository: 111122223333.dkr.ecr.ca-central-1.amazonaws.com/interlock/interlock-console
+publicUrl: https://interlock.example.com
+auth:
+  oidc:
+    issuer: https://login.example.com/tenant/v2.0
+    jwksUrl: https://login.example.com/tenant/discovery/v2.0/keys
+    audience: api://interlock-control-plane
+    consoleClientId: interlock-console
+  bootstrapAdmin: first.admin@example.com
+model:
+  provider: anthropic
+database:
+  url: postgresql+psycopg://interlock@interlock.cluster-abc.ca-central-1.rds.amazonaws.com:5432/interlock
+temporal:
+  address: interlock.a1b2c.tmprl.cloud:7233
+  namespace: interlock.a1b2c
+  tls: true
+signing:
+  backend: kms
+  kmsKeyIds: arn:aws:kms:ca-central-1:111122223333:key/00000000-0000-0000-0000-000000000000
+  awsRegion: ca-central-1
+anchors:
+  backend: s3
+  s3Bucket: interlock-anchors-111122223333
+secrets:
+  existingSecret: interlock-secrets   # database-password, worker-api-key, temporal-payload-key, anthropic-api-key, temporal-api-key
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/interlock-control-plane
+controlPlane:
+  replicas: 2
+gateway:
+  replicas: 3
+tools:
+  code:
+    runtimeClassName: gvisor
+ingress:
+  enabled: true
+  className: alb
+  host: interlock.example.com
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internal
+    alb.ingress.kubernetes.io/target-type: ip
+networkPolicies:
+  egressCidrs: ["0.0.0.0/0"]

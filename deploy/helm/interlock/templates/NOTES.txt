@@ -1,0 +1,29 @@
+Interlock {{ .Chart.AppVersion }} is installing as release "{{ .Release.Name }}".
+
+{{- if .Values.ingress.enabled }}
+Open {{ .Values.publicUrl }} (ingress host {{ .Values.ingress.host }}).
+{{- else }}
+Reach it with a port-forward:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "interlock.fullname" . }}-console 5173:8080 &
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "interlock.fullname" . }}-control-plane 8000:8000 &
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "interlock.fullname" . }}-gateway 8080:8080 &
+{{- end }}
+
+{{- if .Values.trialMode }}
+
+TRIAL MODE: synthetic data and generated sign-in keys. Never put real data in it.
+Sign-in keys (key:email, comma separated):
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "interlock.secretName" . }} -o jsonpath='{.data.dev-api-keys}' | base64 -d
+{{- else }}
+
+People sign in with {{ .Values.auth.oidc.issuer | default "your OIDC provider (auth.oidc.issuer is empty!)" }}.
+First admin: {{ .Values.auth.bootstrapAdmin | default "none: set auth.bootstrapAdmin" }}
+{{- end }}
+{{- if .Values.workloads.enabled }}
+
+Register the example workloads (docs/workloads.md):
+  BIDS_URL=http://{{ include "interlock.fullname" . }}-tool-bids:9201/mcp uv run interlock-admin apply workloads/bid-intelligence/workload.yaml --control-plane <url> --token <admin key>
+  REPO_URL=http://{{ include "interlock.fullname" . }}-tool-repo:9202/mcp uv run interlock-admin apply workloads/coding-factory/workload.yaml --control-plane <url> --token <admin key>
+{{- end }}
+
+Check it:  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}

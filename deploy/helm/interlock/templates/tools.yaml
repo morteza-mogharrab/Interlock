@@ -1,0 +1,81 @@
+{{- $root := . }}
+{{- $fullname := include "interlock.fullname" . }}
+{{- $servers := dict }}
+{{- range $name := list "documents" "email" "sql" "changes" "code" }}
+{{- $t := index $root.Values.tools $name }}
+{{- if $t.enabled }}
+{{- $_ := set $servers $name (dict "port" $t.port "command" $t.command "image" (include "interlock.image" $root) "runtimeClassName" ($t.runtimeClassName | default "")) }}
+{{- end }}
+{{- end }}
+{{- if .Values.workloads.enabled }}
+{{- $wl := printf "%s:%s" .Values.image.workloadsRepository (include "interlock.tag" .) }}
+{{- $_ := set $servers "bids" (dict "port" 9201 "command" "bids-server" "image" $wl "runtimeClassName" "") }}
+{{- $_ := set $servers "repo" (dict "port" 9202 "command" "repo-server" "image" $wl "runtimeClassName" "") }}
+{{- end }}
+{{- range $name, $t := $servers }}
+{{- $host := printf "%s-tool-%s" $fullname $name }}
+---
+# MCP tool server "{{ $name }}". Reachable only from the gateway (NetworkPolicy).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $host }}
+  labels: {{- include "interlock.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: tool-{{ $name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "interlock.selector" (list $root (printf "tool-%s" $name)) | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "interlock.selector" (list $root (printf "tool-%s" $name)) | nindent 8 }}
+        {{- if eq $name "code" }}
+        interlock/net-sandbox-server: "true"
+        {{- else }}
+        interlock/net-tool-server: "true"
+        {{- end }}
+    spec:
+      serviceAccountName: {{ $fullname }}-restricted
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with $t.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      {{- include "interlock.podSecurity" $root | nindent 6 }}
+      {{- with $root.Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: tool
+          image: {{ $t.image }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          command: [{{ $t.command | quote }}]
+          env:
+            - { name: INTERLOCK_HOST, value: "0.0.0.0" }
+            - { name: INTERLOCK_PORT, value: {{ $t.port | quote }} }
+            - { name: INTERLOCK_ALLOWED_HOSTS, value: {{ printf "%s:%v" $host $t.port | quote }} }
+            - { name: INTERLOCK_DATA_DIR, value: /app/data/aurora }
+            - { name: INTERLOCK_OUTBOX, value: /app/.outbox }
+            - { name: BIDS_OUTBOX, value: /app/.outbox/bids }
+            - { name: FACTORY_DIR, value: /app/.outbox/factory }
+          ports: [{ name: mcp, containerPort: {{ $t.port }} }]
+          readinessProbe:
+            tcpSocket: { port: mcp }
+          resources: {{- toYaml $root.Values.tools.resources | nindent 12 }}
+          securityContext: {{- toYaml $root.Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: outbox, mountPath: /app/.outbox }
+      volumes:
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
+        - { name: outbox, emptyDir: { sizeLimit: 128Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $host }}
+  labels: {{- include "interlock.labels" $root | nindent 4 }}
+spec:
+  selector: {{- include "interlock.selector" (list $root (printf "tool-%s" $name)) | nindent 4 }}
+  ports: [{ name: mcp, port: {{ $t.port }}, targetPort: mcp }]
+{{- end }}

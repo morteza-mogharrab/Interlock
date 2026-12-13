@@ -155,6 +155,41 @@ class ToolOut(BaseModel):
     pin_status: str  # pinned | drift | unapproved | unobserved
 
 
+class ProjectIn(BaseModel):
+    code: str = Field(pattern=r"^[A-Z][A-Z0-9-]{1,63}$", examples=["HARBOUR"])
+    name: str
+    classification: str = Field(default="internal", pattern="^(public|internal|confidential)$")
+
+
+class ProjectOut(ProjectIn):
+    tenant: str
+
+
+class ToolSpec(BaseModel):
+    risk: str = Field(default="read", pattern="^(read|write|external|compute)$")
+    context: dict[str, dict[str, str]] = Field(
+        default_factory=dict,
+        description="Cedar context slots filled from arguments: {slot: {from_arg, transform}}",
+        examples=[{"target_project": {"from_arg": "project", "transform": "upper"}}],
+    )
+
+
+class ToolServerIn(BaseModel):
+    url: str = Field(pattern=r"^https?://", examples=["http://inventory:9300/mcp"])
+    tools: dict[str, ToolSpec] = Field(
+        description="Every tool the server may expose; anything else stays denied"
+    )
+    enabled: bool = True
+
+
+class ToolServerOut(BaseModel):
+    name: str
+    url: str
+    enabled: bool
+    tools: list[ToolOut]
+    manifests_reset: bool
+
+
 class ManifestApproveIn(BaseModel):
     sha256: str | None = Field(default=None, description="defaults to the observed hash")
 
