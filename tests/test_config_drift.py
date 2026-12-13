@@ -42,3 +42,21 @@ def test_image_scan_is_vulnerabilities_only_and_secrets_are_scanned_in_source() 
     assert image and all(w.get("scanners") == "vuln" for w in image)
     assert source and all(w.get("scanners") == "secret" for w in source)
     assert "UV_NO_CACHE=1" in (ROOT / "Dockerfile").read_text()
+
+
+def test_images_carry_no_pip_and_take_debian_security_fixes() -> None:
+    """The runtime images hold only what uv installed. pip's vendored urllib3, msgpack and
+    setuptools (listed in pip/_vendor/bom.cdx.json) failed the CI image scan although
+    nothing imports them, and the base image lagged Debian security fixes. Findings are
+    fixed at the source, never ignored."""
+    import yaml
+
+    base = (ROOT / "Dockerfile").read_text().split("FROM base AS", 1)[0]
+    assert "apt-get upgrade" in base and "rm -rf /var/lib/apt/lists/*" in base
+    assert "pip uninstall -y" in base and "ensurepip/_bundled" in base
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    for job in ci["jobs"].values():
+        for step in job["steps"]:
+            if str(step.get("uses", "")).startswith("aquasecurity/trivy-action"):
+                assert not {"trivyignores", "skip-files"} & set(step["with"]), step
+    assert not (ROOT / ".trivyignore").exists()

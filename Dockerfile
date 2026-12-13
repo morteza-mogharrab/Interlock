@@ -1,6 +1,14 @@
 # One image for every Interlock Python service; the command picks the service.
 # Build: docker build -t interlock:dev .
 FROM python:3.13-slim AS base
+# Debian security fixes newer than the base image, then no pip: uv installs everything.
+# pip ships vendored copies of urllib3, msgpack and setuptools, with an SBOM listing them
+# (pip/_vendor/bom.cdx.json), so image scanners flag them even though nothing imports them.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
+    rm -rf /var/lib/apt/lists/* && \
+    python -m pip uninstall -y --root-user-action=ignore pip && \
+    rm -f /usr/local/bin/pip /usr/local/bin/pip3* && \
+    find /usr/local/lib -path '*/ensurepip/_bundled' -prune -exec rm -rf {} +
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
 # UV_NO_CACHE: no uv download cache left in the image (smaller, nothing third-party to scan twice).
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/venv UV_NO_CACHE=1 \

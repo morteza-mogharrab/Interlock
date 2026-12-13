@@ -67,6 +67,10 @@ documented path to a production deployment on AWS or Kubernetes. Phase 5 of the
   the docs build and the workloads demo in Compose.
 
 ### Fixed
+- The images hold no pip, and they take Debian security fixes at build time. pip's
+  vendored urllib3, msgpack and setuptools (listed in its SBOM) and the base image's
+  older libc, OpenSSL and zstd failed the CI image scan. Nothing imported them, but the
+  scan was right to flag them. They are removed at the source, not ignored.
 - Control-plane replicas that start together migrate and seed one at a time, under a
   Postgres advisory lock. Before this fix, two ECS tasks or pods could race and one would
   fail to start.
