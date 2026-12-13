@@ -26,7 +26,7 @@ jobs:
       INTERLOCK_DATABASE_URL: postgresql+psycopg://interlock:interlock@localhost:5432/interlock_test
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.13"
       - run: uv sync --frozen
@@ -118,7 +118,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.13"
       - name: Build the documentation site, strict (broken links and anchors fail)
@@ -173,7 +173,7 @@ jobs:
           scanners: secret
           skip-dirs: console/node_modules,.venv
           exit-code: "1"
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.13"
       - name: Bring the stack up
