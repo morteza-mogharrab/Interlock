@@ -38,7 +38,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Runtime image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: runtime
@@ -50,7 +50,7 @@ jobs:
             ghcr.io/${{ steps.version.outputs.owner }}/interlock:${{ steps.version.outputs.version }}
             ghcr.io/${{ steps.version.outputs.owner }}/interlock:latest
       - name: Workloads image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: workloads
@@ -60,7 +60,7 @@ jobs:
           sbom: true
           tags: ghcr.io/${{ steps.version.outputs.owner }}/interlock-workloads:${{ steps.version.outputs.version }}
       - name: Console image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: console
           platforms: linux/amd64,linux/arm64
