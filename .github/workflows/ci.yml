@@ -54,7 +54,7 @@ jobs:
         run: uv run python scripts/redteam.py --require-all --report redteam-report.md
       - name: Grader self-check (evals)
         run: uv run python scripts/run_evals.py --text-file tests/fixtures/assessment.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: redteam-report
@@ -127,7 +127,7 @@ jobs:
         run: |
           uv sync --frozen --only-group docs
           uv run --no-sync mkdocs build --strict
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: docs-site
           path: site
@@ -201,7 +201,7 @@ jobs:
           uv run interlock-admin apply workloads/bid-intelligence/workload.yaml --control-plane http://localhost:8000 --token dev-admin
           uv run interlock-admin apply workloads/coding-factory/workload.yaml --control-plane http://localhost:8000 --token dev-admin
           uv run python scripts/demo_phase5.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: eval-report
