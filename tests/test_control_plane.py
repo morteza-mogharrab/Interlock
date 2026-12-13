@@ -196,3 +196,63 @@ def test_oidc_access_tokens(settings, sessions) -> None:
         assert c.get("/v1/me", headers=auth(token(exp=now - 10))).status_code == 401
         stranger = token(email="stranger@aurora-energy.example")
         assert c.get("/v1/me", headers=auth(stranger)).status_code == 403
+
+
+def test_every_route_commits_before_it_replies() -> None:
+    """Writes are committed before the 2xx goes out, never after (FastAPI's default)."""
+    from fastapi.routing import APIRoute
+
+    from interlock_control_plane.deps import get_db
+    from tests.conftest import make_settings
+
+    app = create_app(make_settings("sqlite://"), session_factory=lambda: None)
+    found: list[str | None] = []
+
+    def walk(dep) -> None:
+        for d in dep.dependencies:
+            if d.call is get_db:
+                found.append(d.scope)
+            walk(d)
+
+    for route in app.routes:
+        if isinstance(route, APIRoute):
+            walk(route.dependant)
+    assert found and set(found) == {"function"}, set(found)
+
+
+def test_a_client_can_act_on_a_reply_at_once(settings, sessions) -> None:
+    """Create an agent, then add its version straight away, over a real server.
+
+    The commit is slowed down so that a commit after the reply (the CI 404 on
+    ``interlock-admin apply``) would fail here every time.
+    """
+    import httpx
+
+    from tests.test_e2e import _free_port, _Server
+
+    def slow_sessions():
+        s = sessions()
+        commit = s.commit
+
+        def slow_commit() -> None:
+            time.sleep(0.3)
+            commit()
+
+        s.commit = slow_commit  # type: ignore[method-assign]
+        return s
+
+    port = _free_port()
+    with (
+        _Server(create_app(settings, session_factory=slow_sessions), port),
+        httpx.Client(base_url=f"http://127.0.0.1:{port}", headers=auth("dev-admin")) as http,
+    ):
+        body = {
+            "tenant": "aurora-energy",
+            "slug": "reply-race-agent",
+            "display_name": "Race",
+            "owner": "admin@aurora-energy.example",
+            "sponsor": "admin@aurora-energy.example",
+        }
+        assert http.post("/v1/agents", json=body).status_code == 201
+        r = http.post("/v1/tenants/aurora-energy/agents/reply-race-agent/versions", json={})
+        assert r.status_code == 201, r.text

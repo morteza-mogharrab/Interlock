@@ -21,10 +21,9 @@ from typing import Annotated, Any
 
 import jwt
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy.orm import Session
 
 from interlock_control_plane import service
-from interlock_control_plane.deps import get_db
+from interlock_control_plane.deps import DB
 from interlock_core.config import Settings
 from interlock_core.keys import JwksVerifierKeys
 from interlock_core.models import AppUser, Tenant
@@ -96,7 +95,7 @@ def _dev_key_email(settings: Settings, presented: str) -> str | None:
     return None
 
 
-def current_principal(request: Request, s: Annotated[Session, Depends(get_db)]) -> Principal:
+def current_principal(request: Request, s: DB) -> Principal:
     settings: Settings = request.app.state.settings
     oidc: OidcVerifier = request.app.state.oidc
     auth = request.headers.get("authorization", "")

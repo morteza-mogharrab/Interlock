@@ -67,6 +67,11 @@ documented path to a production deployment on AWS or Kubernetes. Phase 5 of the
   the docs build and the workloads demo in Compose.
 
 ### Fixed
+- The control plane commits a request's writes before it sends the reply. FastAPI runs
+  the code after a dependency's `yield` after the response by default, so a client that
+  acted on a 201 at once could miss the write: `interlock-admin apply` created an agent,
+  then got a 404 adding its version on a slow CI runner. A failed commit also returned a
+  success. The session dependency now uses `scope="function"`, and two tests guard it.
 - The images hold no pip, and they take Debian security fixes at build time. pip's
   vendored urllib3, msgpack and setuptools (listed in its SBOM) and the base image's
   older libc, OpenSSL and zstd failed the CI image scan. Nothing imported them, but the

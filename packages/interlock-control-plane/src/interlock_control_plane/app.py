@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from interlock_control_plane import service
 from interlock_control_plane.auth import CurrentPrincipal, OidcVerifier, Principal, require
-from interlock_control_plane.deps import get_db
+from interlock_control_plane.deps import DB
 from interlock_control_plane.schemas import (
     AgentCreate,
     AgentOut,
@@ -91,7 +91,6 @@ from interlock_core.policy import (
     read_policy_dir,
 )
 
-DB = Annotated[Session, Depends(get_db)]
 Admin = Annotated[Principal, Depends(require("admin"))]
 Operator = Annotated[Principal, Depends(require("operator"))]
 Approver = Annotated[Principal, Depends(require("approver"))]
