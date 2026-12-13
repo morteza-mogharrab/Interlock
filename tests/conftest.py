@@ -14,6 +14,20 @@ from interlock_core.keys import JwksVerifierKeys, jwks
 from interlock_core.models import Base
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# INTERLOCK_TEST_SLOW_COMMITS=1 (make test-slow) delays every commit by up to 60 ms, as on
+# a busy CI runner. Ordering and timeout bugs that only show up there fail here every time.
+if os.getenv("INTERLOCK_TEST_SLOW_COMMITS"):
+    import random
+    import time
+
+    _commit = Session.commit
+
+    def _slow_commit(self: Session) -> None:
+        time.sleep(random.uniform(0, 0.06))
+        _commit(self)
+
+    Session.commit = _slow_commit  # type: ignore[method-assign]
 DOMAIN = "aurora-energy.example"
 DEV_KEYS = {
     "dev-admin": f"admin@{DOMAIN}",

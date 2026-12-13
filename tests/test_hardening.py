@@ -359,7 +359,7 @@ def test_new_approvals_notify_the_people_who_can_decide(tmp_path, settings, sess
     assert [n["kind"] for n in notes] == ["approval/requested"]
     assert notes[0]["to"] == ["director@aurora-energy.example"]  # DoA: not the controls lead
     assert notes[0]["facts"]["decided by"] == "project_director"
-    assert "420" not in json.dumps(notes)
+    assert not any("420" in notify.readable_text(n) for n in notes)
 
 
 def test_webhook_failures_never_break_the_action(settings) -> None:

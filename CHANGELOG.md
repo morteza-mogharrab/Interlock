@@ -67,6 +67,15 @@ documented path to a production deployment on AWS or Kubernetes. Phase 5 of the
   the docs build and the workloads demo in Compose.
 
 ### Fixed
+- A durable agent discovers its tools from every tool server at once, and discovery is
+  no longer held to the timeout of a single tool call. Before, it opened one MCP session
+  after another, so on a slow machine a multi-agent assessment's specialists could time
+  out before their first step. `make test-slow` (every commit delayed up to 60 ms) now
+  passes and catches this class of runner-only failure locally.
+- The checks that a notification carries no amount look only at what a person reads,
+  with generated ids taken out (`notify.readable_text`). They used to search the whole
+  stored note, whose random uuids and microsecond timestamp contain "420" in about one
+  run in 45, so the Phase 4 demo test failed by chance on CI.
 - The control plane commits a request's writes before it sends the reply. FastAPI runs
   the code after a dependency's `yield` after the response by default, so a client that
   acted on a 201 at once could miss the write: `interlock-admin apply` created an agent,

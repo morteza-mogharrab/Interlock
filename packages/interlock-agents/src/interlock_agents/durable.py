@@ -148,10 +148,12 @@ class _AgentLoop:
         self._state = RunState()
 
     async def _loop(self, inp: RunInput, objective: str) -> dict[str, Any]:
+        # Discovery opens a session on every tool server, so it is not held to the
+        # timeout of one tool call: a short tool timeout made it fail under load.
         tools: list[dict[str, Any]] = await workflow.execute_activity(
             "discover_tools",
             args=[inp.run_id],
-            start_to_close_timeout=timedelta(seconds=inp.tool_timeout_seconds),
+            start_to_close_timeout=max(timedelta(seconds=inp.tool_timeout_seconds), _SHORT),
             retry_policy=_TOOL_RETRY,
         )
         request: dict[str, Any] = {
@@ -433,24 +435,27 @@ class Activities:
 
     @activity.defn(name="discover_tools")
     async def discover_tools(self, run_id: str) -> list[dict[str, Any]]:
+        """Tools this run may see, from every server at once (one MCP session each)."""
         token = await self._token(run_id)
-        tools: list[dict[str, Any]] = []
-        async with InterlockClient(self.gateway, token) as client:
-            for server in SERVERS:
-                try:
+
+        async def one(server: str) -> list[dict[str, Any]]:
+            try:
+                async with InterlockClient(self.gateway, token) as client:
                     specs = await client.list_tool_specs(server)
-                except Exception as exc:  # not registered here, or not visible to this run
-                    activity.logger.info("no tools from %s: %s", server, exc)
-                    continue
-                for spec in specs:
-                    tools.append(
-                        {
-                            "name": f"{server}__{spec['name']}",
-                            "description": spec["description"][:1024],
-                            "input_schema": spec["input_schema"],
-                        }
-                    )
-        return tools
+            except Exception as exc:  # not registered here, or not visible to this run
+                activity.logger.info("no tools from %s: %s", server, exc)
+                return []
+            return [
+                {
+                    "name": f"{server}__{spec['name']}",
+                    "description": spec["description"][:1024],
+                    "input_schema": spec["input_schema"],
+                }
+                for spec in specs
+            ]
+
+        found = await asyncio.gather(*(one(server) for server in SERVERS))
+        return [tool for tools in found for tool in tools]  # SERVERS order, as before
 
     @activity.defn(name="call_model")
     async def call_model(self, run_id: str, request: dict[str, Any]) -> dict[str, Any]:

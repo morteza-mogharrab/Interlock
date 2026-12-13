@@ -1,7 +1,7 @@
 # Compose reads .env from the compose file's directory by default; use the repo-root one.
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml $(if $(wildcard .env),--env-file .env,)
 
-.PHONY: help install lint typecheck test test-pg check up down logs demo demo0 demo2 demo3 demo4 demo5 workloads docs docs-serve deploy-check up-gvisor notifications redteam evals restart-worker console agent token anchor verify-anchors data migrate clean
+.PHONY: help install lint typecheck test test-pg test-slow check up down logs demo demo0 demo2 demo3 demo4 demo5 workloads docs docs-serve deploy-check up-gvisor notifications redteam evals restart-worker console agent token anchor verify-anchors data migrate clean
 
 help:            ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -21,6 +21,9 @@ test:            ## Unit + end-to-end tests on SQLite (Temporal tests need TEMPO
 
 test-pg:         ## Same tests on PostgreSQL (set INTERLOCK_TEST_DATABASE_URL)
 	uv run pytest -q
+
+test-slow:       ## Tests with every commit delayed up to 60 ms, as on a busy CI runner
+	INTERLOCK_TEST_SLOW_COMMITS=1 uv run pytest -q
 
 check: lint typecheck test  ## Everything CI runs
 

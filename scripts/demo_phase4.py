@@ -27,6 +27,7 @@ from typing import Any
 
 import httpx
 
+from interlock_core.notify import readable_text
 from interlock_sdk.client import InterlockClient, InterlockError, PolicyDenied
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -139,7 +140,7 @@ def run_demo(cp: str = CP, gateway: str = GATEWAY, deny_limit: int = 6) -> dict[
         out["notified"] = (
             note is not None
             and note["to"] == ["director@aurora-energy.example"]
-            and "420" not in str(note)
+            and "420" not in readable_text(note)
             and not any(n["facts"].get("approval") == aid for n in lead)
         )
         owner = http.get("/v1/notifications", headers=ADMIN).json()

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -48,6 +49,25 @@ class Notification:
     def text(self) -> str:
         lines = [self.subject, *(f"{k}: {v}" for k, v in self.facts.items()), self.link]
         return "\n".join(lines)
+
+
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+
+def readable_text(note: dict[str, Any]) -> str:
+    """What a person reads in a stored note, with generated ids taken out.
+
+    Use this to check a note for content that must not be there, such as an amount.
+    The note's own id, its timestamp and the uuids in its facts and link are random,
+    so a plain substring check over the whole note fails by chance now and then.
+    """
+    facts = note.get("facts") or {}
+    lines = [
+        note.get("subject", ""),
+        *(f"{k}: {v}" for k, v in facts.items()),
+        note.get("link", ""),
+    ]
+    return _UUID.sub("<id>", "\n".join(str(x) for x in lines))
 
 
 def send(settings: Settings, note: Notification) -> bool:

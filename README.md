@@ -188,6 +188,7 @@ The sources are in [docs/](docs/index.md):
 uv sync
 make check           # ruff, mypy (strict), pytest on SQLite
 make test-pg         # the same tests on PostgreSQL (INTERLOCK_TEST_DATABASE_URL)
+make test-slow       # the same tests with every commit delayed, as on a busy CI runner
 make redteam         # every red-team case must hold
 make deploy-check    # terraform fmt/validate/test and helm lint/template (needs both tools)
 make docs
