@@ -36,7 +36,7 @@ jobs:
             | tar -xz -C "$RUNNER_TEMP" temporal
           echo "TEMPORAL_CLI_PATH=$RUNNER_TEMP/temporal" >> "$GITHUB_ENV"
       # helm on PATH turns on the chart checks in tests/test_deploy.py.
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
         with:
           version: v3.16.3
       - name: Lint
@@ -96,7 +96,7 @@ jobs:
           terraform init -backend=false -input=false
           terraform validate
           terraform test
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
         with:
           version: v3.16.3
       - name: kubeconform
