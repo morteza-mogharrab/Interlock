@@ -29,6 +29,7 @@ WORKLOADS = ROOT / "workloads"
 def stack(tmp_path_factory) -> Iterator[dict[str, str]]:
     from interlock_control_plane.app import create_app as cp_app
     from interlock_control_plane.seed import seed
+    from interlock_core.config import Settings
     from interlock_core.db import make_engine, make_session_factory, session_scope
     from interlock_gateway.app import create_app as gw_app
     from interlock_tools import code_tool, email_tool
@@ -49,6 +50,10 @@ def stack(tmp_path_factory) -> Iterator[dict[str, str]]:
             f"code=http://127.0.0.1:{ports['code']}/mcp,email=http://127.0.0.1:{ports['email']}/mcp"
         ),
         jwks_url=f"http://127.0.0.1:{ports['cp']}/.well-known/jwks.json",
+        # The gateway's production cache settings: the workloads are applied while it
+        # holds a catalogue and policy set loaded before they existed, as in `make demo5`.
+        registry_refresh_seconds=Settings().registry_refresh_seconds,
+        policy_reload_seconds=Settings().policy_reload_seconds,
     )
     with session_scope(sessions) as s:
         seed(s, settings)

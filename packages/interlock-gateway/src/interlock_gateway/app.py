@@ -73,6 +73,7 @@ from interlock_gateway.registry import (
     CatalogCache,
     PolicyStore,
     ToolRecord,
+    fresh_for,
 )
 
 log = logging.getLogger("interlock.gateway")
@@ -197,7 +198,11 @@ async def handle_mcp(gw: GatewayState, server: str, request: Request) -> JSONRes
     except AuthFailure as exc:
         return http_error(exc.status, exc.message)
 
-    upstream = gw.catalog.get().servers.get(server)
+    # Decide with a registry at least as new as the run token, so a tool server, policy
+    # or agent registered just before the run started is never missing here.
+    fresh = fresh_for(caller.claims.issued_at)
+    gw.policies.engine_for(caller.claims.tenant, fresh)
+    upstream = gw.catalog.get(fresh).servers.get(server)
     if upstream is None:
         return http_error(404, f"unknown tool server {server!r}")
 

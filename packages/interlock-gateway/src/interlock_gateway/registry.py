@@ -4,7 +4,9 @@ The run token proves identity; the registry adds what may have changed since the
 was issued (kill switch, retired versions, cancelled runs, a user who left the project).
 Caller lookups go to the database on every call. The tool catalogue and policy sets are
 cached and refreshed every few seconds, so a change made in the control plane reaches
-every gateway replica without a restart (ADR 0013, ADR 0002).
+every gateway replica without a restart (ADR 0013, ADR 0002). A call is never decided
+with a copy older than its run token: whatever was registered before a run started is
+always in force for it.
 """
 
 from __future__ import annotations
@@ -165,24 +167,42 @@ def load_catalog(session: Session) -> Catalog:
 
 
 class CatalogCache:
+    """The tool catalogue, reloaded every ``refresh_seconds``, and sooner when a caller's
+    run token is newer than the copy held: whatever was registered before a token was
+    issued is visible to every call made with it (see ``fresh_for``)."""
+
     def __init__(self, sessions: sessionmaker[Session], refresh_seconds: float) -> None:
         self._sessions = sessions
         self._refresh = refresh_seconds
         self._catalog: Catalog | None = None
         self._loaded = 0.0
+        self._loaded_wall = 0.0
         self._lock = threading.Lock()
 
-    def get(self) -> Catalog:
+    def get(self, fresh_after: float = 0.0) -> Catalog:
+        """The catalogue, loaded no earlier than ``fresh_after`` (a Unix time)."""
         with self._lock:
-            if self._catalog is None or time.monotonic() - self._loaded > self._refresh:
+            if (
+                self._catalog is None
+                or time.monotonic() - self._loaded > self._refresh
+                or self._loaded_wall < fresh_after
+            ):
                 with session_scope(self._sessions) as s:
                     self._catalog = load_catalog(s)
                 self._loaded = time.monotonic()
+                self._loaded_wall = time.time()
             return self._catalog
 
     def invalidate(self) -> None:
         with self._lock:
             self._catalog = None
+
+
+def fresh_for(issued_at: int) -> float:
+    """The load time a cache must reach before deciding a call made with a token issued at
+    ``issued_at``. The claim is in whole seconds, so anything loaded during that second
+    may predate the token and is reloaded too."""
+    return float(issued_at + 1) if issued_at else 0.0
 
 
 # --- Policy sets ----------------------------------------------------------------------
@@ -206,15 +226,23 @@ class PolicyStore:
         self._file_engine = PolicyEngine.from_sources(self.schema, file_policies)
         self._engines: dict[str, tuple[str, PolicyEngine]] = {}
         self._checked: dict[str, float] = {}
+        self._checked_wall: dict[str, float] = {}
         self._lock = threading.Lock()
 
-    def engine_for(self, tenant: str) -> PolicyEngine:
+    def engine_for(self, tenant: str, fresh_after: float = 0.0) -> PolicyEngine:
+        """The tenant's engine, checked against the database no earlier than
+        ``fresh_after`` (a Unix time; see ``fresh_for``)."""
         with self._lock:
             now = time.monotonic()
             cached = self._engines.get(tenant)
-            if cached and now - self._checked.get(tenant, 0.0) < self._reload:
+            if (
+                cached
+                and now - self._checked.get(tenant, 0.0) < self._reload
+                and self._checked_wall.get(tenant, 0.0) >= fresh_after
+            ):
                 return cached[1]
             self._checked[tenant] = now
+            self._checked_wall[tenant] = time.time()
             with session_scope(self._sessions) as s:
                 rows = s.execute(
                     select(Policy.name, Policy.version, Policy.kind, Policy.cedar)

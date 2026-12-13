@@ -44,6 +44,7 @@ class RunClaims:
     token_id: str
     scope_tools: frozenset[str] | None = None
     parent_run_id: str | None = None
+    issued_at: int = 0  # "iat": the registry as of this moment is what the run may rely on
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -118,6 +119,7 @@ def verify_run_token(settings: Settings, keys: KeyResolver, token: str) -> RunCl
             token_id=data["jti"],
             scope_tools=frozenset(scope) if scope is not None else None,
             parent_run_id=str(act["sub"]).removeprefix("run:") if act.get("sub") else None,
+            issued_at=int(data["iat"]),
         )
     except (KeyError, ValueError, TypeError) as exc:
         raise TokenError(f"missing or invalid claim: {exc}") from exc

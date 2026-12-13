@@ -470,3 +470,50 @@ def test_finishing_parent_cancels_children(client, settings, sessions):
         service.finish_run(s, s.get(Run, uuid.UUID(parent_id)), RunStatus.cancelled)
     r = client.post("/mcp/sql", json=rpc("tools/list"), headers=hdrs(child, "tools/list"))
     assert r.status_code == 403
+
+
+def test_what_was_registered_before_a_run_started_is_never_stale(settings, sessions, keys):
+    """With production cache intervals, a run sees every change made before its token.
+
+    `interlock-admin apply` then an immediate run (the CI demo) used to reach a gateway
+    still holding the catalogue and policies from before the apply: HTTP 404 for the new
+    tool server, and its policies missing.
+    """
+    from interlock_control_plane import service
+    from interlock_core.models import ToolServer
+
+    slow = settings.model_copy(
+        update={"registry_refresh_seconds": 60.0, "policy_reload_seconds": 60.0}
+    )
+    with session_scope(sessions) as s:
+        s.execute(select(ToolServer).where(ToolServer.name == "sql")).scalar_one().enabled = False
+    http = httpx.AsyncClient(transport=httpx.MockTransport(FakeUpstream()))
+    app = create_app(slow, http_client=http, session_factory=sessions, keys=keys)
+    with TestClient(app) as c:
+        _, before = start_run(sessions, slow, agent_slug="project-analyst")
+        ok = call(c, before, "documents", "read_document", {"doc_id": "x", "project": "AURORA"})
+        assert ok["result"]["isError"] is False  # catalogue and policies now cached
+        assert (
+            c.post(
+                "/mcp/sql", json=rpc("tools/list"), headers=hdrs(before, "tools/list")
+            ).status_code
+            == 404
+        )
+
+        with session_scope(sessions) as s:  # what `apply` does: a server, then a policy
+            s.execute(
+                select(ToolServer).where(ToolServer.name == "sql")
+            ).scalar_one().enabled = True
+            service.put_policy(
+                s,
+                service.get_tenant(s, "aurora-energy"),
+                slow,
+                name="guard/90-sql-frozen",
+                kind="guard",
+                author="test",
+                cedar='@id("sql-frozen")\nforbid (principal, action, resource is '
+                'Interlock::Tool) when { resource.server == "sql" };',
+            )
+        _, after = start_run(sessions, slow, agent_slug="project-analyst")
+        body = call(c, after, "sql", "list_tables", {"project": "AURORA"})
+        assert body["result"]["structuredContent"]["policy_ids"] == ["sql-frozen"]

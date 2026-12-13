@@ -74,6 +74,11 @@ documented path to a production deployment on AWS or Kubernetes. Phase 5 of the
   template, a fuller contributing guide and Dependabot updates.
 
 ### Fixed
+- The gateway never decides a call with a tool catalogue or policy set older than the
+  caller's run token. Both are cached for a few seconds, so a run started right after
+  `interlock-admin apply` could reach a gateway that did not know the new tool server
+  yet (HTTP 404), or did not have the new policies in force. Tests now also run the
+  workloads with the production cache intervals.
 - A durable agent discovers its tools from every tool server at once, and discovery is
   no longer held to the timeout of a single tool call. Before, it opened one MCP session
   after another, so on a slow machine a multi-agent assessment's specialists could time

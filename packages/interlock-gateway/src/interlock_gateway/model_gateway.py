@@ -60,6 +60,7 @@ from interlock_gateway.common import (
     record_audit,
 )
 from interlock_gateway.providers import ALLOWED_BETAS, ProviderError
+from interlock_gateway.registry import fresh_for
 
 log = logging.getLogger("interlock.gateway.model")
 tracer = get_tracer("interlock.gateway")
@@ -183,7 +184,7 @@ async def handle_messages(gw: GatewayState, request: Request) -> JSONResponse:
         for b in request.headers.get("anthropic-beta", "").split(",")
         if b.strip() in ALLOWED_BETAS
     ]
-    engine = gw.policies.engine_for(caller.claims.tenant)
+    engine = gw.policies.engine_for(caller.claims.tenant, fresh_for(caller.claims.issued_at))
     request_hash = audit.sha256_json(body)
 
     with tracer.start_as_current_span(f"chat {model}") as span:
