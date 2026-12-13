@@ -10,6 +10,8 @@ acts for. It routes risky actions to the right human, runs durable work on Tempo
 writes a hash-chained audit ledger with signed anchors. Agents never hold a model key or
 a tool credential.
 
+![A run in the console: a poisoned invoice's email is denied, and the email the person asked for waits for approval](assets/screenshots/01-run-detail.png)
+
 <div class="grid" markdown>
 
 - **[Quick start](quickstart.md)**: the whole stack on a laptop in ten minutes, and the

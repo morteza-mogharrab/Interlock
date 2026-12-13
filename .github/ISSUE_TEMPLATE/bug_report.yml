@@ -1,0 +1,50 @@
+name: Bug report
+description: Something in Interlock does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report security vulnerabilities here. Follow [SECURITY.md](https://github.com/morteza-mogharrab/Interlock/blob/main/SECURITY.md) instead.
+        Never paste secrets, tokens, real prompts or real company data.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The smallest set of steps, ideally from a fresh `make up`.
+      placeholder: |
+        1. make up && make workloads
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Interlock version
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it runs
+      options:
+        - Docker Compose (laptop)
+        - AWS (Terraform module)
+        - Kubernetes (Helm chart)
+        - Tests only
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant log lines, with any secrets removed.
+      render: text

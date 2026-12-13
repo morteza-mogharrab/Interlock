@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest a control, an integration or an improvement.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to govern or do, and why the current runtime gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you suggest
+      description: How it could work. Changes to architecture, security or a public interface will need an ADR.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered

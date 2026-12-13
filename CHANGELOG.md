@@ -5,7 +5,7 @@ and the project uses [semantic versioning](https://semver.org/) from 1.0.0. The 
 under `/v1`, the Cedar schema's context slots, the workload manifest format and the SDK's
 public names are the stable surface; anything else may change in a minor release.
 
-## [1.0.0] - 2027-10-03
+## [1.0.0] - 2026-12-13
 
 The first stable release. Two workloads that the runtime was not written for, Bid
 Intelligence and a coding-agent factory, run on it unchanged. The release also ships a
@@ -66,6 +66,13 @@ documented path to a production deployment on AWS or Kubernetes. Phase 5 of the
 - CI adds jobs for Terraform (fmt, validate, test), Helm (lint, template, kubeconform),
   the docs build and the workloads demo in Compose.
 
+### Documentation
+- The README is written for visitors: what Interlock is for, an architecture diagram, the
+  life of one tool call, console screenshots and badges. The same diagrams open the
+  architecture page, and the docs site renders Mermaid.
+- Community files for a public repository: a code of conduct, issue forms, a pull request
+  template, a fuller contributing guide and Dependabot updates.
+
 ### Fixed
 - A durable agent discovers its tools from every tool server at once, and discovery is
   no longer held to the timeout of a single tool call. Before, it opened one MCP session
@@ -89,7 +96,7 @@ documented path to a production deployment on AWS or Kubernetes. Phase 5 of the
   Postgres advisory lock. Before this fix, two ECS tasks or pods could race and one would
   fail to start.
 
-## [0.9.0] - 2027-08-22
+## [0.9.0] - untagged (Phase 4)
 
 Phase 4: hardening and evaluation.
 
@@ -105,7 +112,7 @@ Phase 4: hardening and evaluation.
   - Cached callers are evicted after an anomaly stop.
   - Sandbox limits are best effort on macOS.
 
-## [0.5.0] - 2027-06-27
+## [0.5.0] - untagged (Phase 3)
 
 Phase 3: memory, context and multi-agent.
 
@@ -115,7 +122,7 @@ Phase 3: memory, context and multi-agent.
 - A policy simulator.
 - The Project Aurora status assessment end to end.
 
-## [0.3.0] - 2027-05-02
+## [0.3.0] - untagged (Phase 2)
 
 Phase 2: durable tasks and approval.
 
@@ -125,7 +132,7 @@ Phase 2: durable tasks and approval.
 - A kill switch under 5 seconds.
 - The React console.
 
-## [0.1.0] - 2027-03-07
+## [0.1.0] - untagged (Phase 1)
 
 Phase 1: the governed kernel.
 

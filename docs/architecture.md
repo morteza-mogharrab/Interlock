@@ -1,5 +1,71 @@
 # Architecture (v1.0 view)
 
+## At a glance
+
+```mermaid
+flowchart LR
+    person(["Person<br/>OIDC or dev key"])
+    console["Console<br/>React"]
+    cp["Control plane<br/>users · agents · runs · policies<br/>tool registry · approvals · audit · JWKS"]
+    temporal[("Temporal")]
+    worker["Worker<br/>durable agent runs"]
+    agent["Agent<br/>SDK + MCP client"]
+    gw{"Mediation gateway<br/>identity · supply chain · Cedar<br/>approvals · budget · audit"}
+    tools["Tool servers<br/>documents · email · sql<br/>changes · code sandbox"]
+    model["Model provider<br/>Anthropic or offline mock"]
+    db[("Postgres<br/>registry + hash-chained audit")]
+    otel["OpenTelemetry<br/>Tempo · Grafana"]
+
+    person --> console --> cp
+    cp -- "start, signal, cancel" --> temporal --> worker
+    worker -- "run token per step" --> gw
+    agent -- "run token" --> gw
+    cp -. "JWKS, registry" .-> gw
+    gw -- "tools network only" --> tools
+    gw -- "provider key stays here" --> model
+    cp --- db
+    gw --- db
+    gw -. spans .-> otel
+
+    classDef hub fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
+    class gw hub
+```
+
+One tool call, end to end:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as Agent
+    participant G as Gateway
+    participant C as Control plane
+    participant P as Approver
+    participant T as Tool server
+
+    A->>G: tools/call email/send_email + run token
+    G->>C: verify token (JWKS), re-read run, agent version and person
+    G->>G: manifest pinned? then Cedar: agent AND person
+    alt policy denies
+        G-->>A: refused, with the policy id
+    else policy requires approval
+        G->>C: approval for this exact argument hash, routed by delegation of authority
+        C-->>P: notify the role that may decide
+        P->>C: approve (never their own request)
+        A->>G: same call again
+        G->>C: consume the one-time grant
+        G->>T: forward, without the agent's token
+        T-->>G: result
+        G-->>A: result, labelled untrusted
+    else policy allows
+        G->>T: forward, without the agent's token
+        T-->>G: result
+        G-->>A: result, labelled untrusted
+    end
+    Note over G,C: every branch writes a hash-chained audit row and a span with the same id
+```
+
+## The full picture
+
 ```
                 ┌──────────────────── control plane :8000 ─────────────────────┐
   human ──OIDC─▶│ sign-in · users · agents · versions · runs · token exchange   │

@@ -2,6 +2,8 @@ site_name: Interlock
 site_description: A self-hosted, governed runtime for enterprise AI agents.
 docs_dir: docs
 site_dir: site
+repo_url: https://github.com/morteza-mogharrab/Interlock
+repo_name: morteza-mogharrab/Interlock
 strict: true
 theme:
   name: material
@@ -22,7 +24,11 @@ markdown_extensions:
   - tables
   - toc: { permalink: true }
   - pymdownx.details
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.highlight
 validation:
   nav:
