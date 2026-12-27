@@ -1,6 +1,6 @@
 # One image for every Interlock Python service; the command picks the service.
 # Build: docker build -t interlock:dev .
-FROM python:3.13-slim AS base
+FROM python:3.15-slim AS base
 # Debian security fixes newer than the base image, then no pip: uv installs everything.
 # pip ships vendored copies of urllib3, msgpack and setuptools, with an SBOM listing them
 # (pip/_vendor/bom.cdx.json), so image scanners flag them even though nothing imports them.
